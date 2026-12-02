@@ -43,6 +43,16 @@ sginput_purify.exe restore --yes
 
 其它选项：`--scope full|file|reg`、`--only 1,3-5`、`--except 2,4`、`--keep-cloud`、`--block-network`、`--root <安装目录>`、`--manifest <清单路径>`、`--report <报告路径>`。完整说明见 `--help`。
 
+## 运行截图
+
+体检（scan）输出：组件体积、版本与判定逐项列出，附搜狗相关进程与服务状态。
+
+![扫描输出：组件清单与判定](docs/images/scan.jpg)
+
+交互菜单选择「执行净化」后，先列出 balanced 档计划：每项动作标注类型、对象、体积与理由。
+
+![交互菜单与 balanced 档净化计划](docs/images/purify-plan.jpg)
+
 ## balanced 档默认处置什么
 
 | 组件 | 说明 |
@@ -81,7 +91,7 @@ build.cmd
 
 ```
 src\      C# 源码
-docs\     方案评估、净化设计、开发交接记录
+docs\     方案评估、净化设计、开发交接记录、运行截图
 tools\    夹具测试与诊断脚本
 build.cmd 构建脚本
 ```
