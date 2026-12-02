@@ -560,7 +560,7 @@ namespace SgPurify
             }
 
             // --- 8. 网络阻断（可选） ---
-            if (o.BlockNetwork)
+            if (o.BlockNetwork && appDir != "")
             {
                 string[] blocked = new string[]
                 {
@@ -569,11 +569,18 @@ namespace SgPurify
                 };
                 for (int i = 0; i < blocked.Length; i++)
                 {
-                    if (!File.Exists(blocked[i]) && i == 1) continue;
+                    // 「保留」就意味着不该再掐它的网：--keep-cloud / --keep-tool 时跳过对应规则。
+                    if (i == 0 && o.KeepCloud) continue;
+                    if (i == 1 && o.KeepTool) continue;
+                    // 目标此刻往往已被隔离（原位无文件）。规则是按程序路径匹配的，
+                    // 文件不在位也要先把规则下下去：搜狗把组件下载回来那天，出站立刻被拦。
+                    bool present = File.Exists(blocked[i]);
                     PlannedAction pa = new PlannedAction();
                     pa.Kind = "fwBlock";
                     pa.Target = blocked[i];
-                    pa.Detail = "出站阻断 " + blocked[i];
+                    pa.Detail = present
+                        ? "出站阻断 " + blocked[i]
+                        : "预防性出站阻断（当前不在位，组件回潮即拦） " + blocked[i];
                     pa.Reason = "彻底掐断该进程的所有出站连接（上报/推送），不影响本机输入";
                     list.Add(pa);
                 }

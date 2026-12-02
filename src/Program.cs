@@ -51,7 +51,7 @@ namespace SgPurify
             _assumeYes = o.AssumeYes;
 
             if (_manifestPath == "")
-                _manifestPath = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "purify-manifest.json");
+                _manifestPath = ResolveDefaultManifest();
             if (_reportDir == "")
                 _reportDir = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "reports");
             try { if (!Directory.Exists(_reportDir)) Directory.CreateDirectory(_reportDir); } catch { }
@@ -98,6 +98,30 @@ namespace SgPurify
                 return 1;
             }
             return 0;
+        }
+
+        // Default ledger path: machine-level fixed location, so that the ledger does not
+        // fork apart when the exe is copied to another folder. Falls back to the exe
+        // directory only when the machine-level path is unusable.
+        static string ResolveDefaultManifest()
+        {
+            string localManifest = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "purify-manifest.json");
+            try
+            {
+                string machineDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "SogouInputPurify");
+                string machineManifest = Path.Combine(machineDir, "purify-manifest.json");
+                if (!Directory.Exists(machineDir)) Directory.CreateDirectory(machineDir);
+                if (!File.Exists(machineManifest) && File.Exists(localManifest))
+                {
+                    try { File.Copy(localManifest, machineManifest, true); }
+                    catch { }
+                }
+                return machineManifest;
+            }
+            catch
+            {
+                return localManifest;
+            }
         }
 
         static string[] RebuildArgs(string mode, Options o, bool elevated, bool addElevated)
@@ -487,6 +511,7 @@ namespace SgPurify
             ScanResult s = Scanner.Scan(o.RootOverride);
             if (!s.SogouInstalled) { Log.Warn("未检测到搜狗输入法安装。"); return 0; }
             int problems = 0;
+            int pendingCount = 0;
 
             Console.WriteLine();
             Log.Step("自检报告");
@@ -528,7 +553,8 @@ namespace SgPurify
                     if (sz == 0) Console.WriteLine("      [已隔离·残留空壳] " + c.Name + " 目录还在但内容已清空");
                     else
                     {
-                        problems++;
+                        if (pendingBoot) pendingCount++;
+                        else problems++;
                         if (pendingBoot) Console.WriteLine("      [待重启] " + c.Name + " 已排队，开机后自动搬离（重启一次即完成）");
                         else if (wasPurged) Console.WriteLine("      [回潮] " + c.Name + " 已被重新安装/下载，需要再次净化");
                         else Console.WriteLine("      [未隔离] " + c.Name + " 仍在原位（上次隔离未成功，请重跑 purify）");
@@ -583,6 +609,7 @@ namespace SgPurify
             }
 
             Console.WriteLine();
+            if (pendingCount > 0) Console.WriteLine("      [待重启] " + pendingCount + " 项已排队，开机后自动搬离，重启一次即完成");
             if (problems == 0) Log.Ok("自检通过：净化状态完好，未被搜狗自动更新推翻。");
             else Log.Warn("自检发现 " + problems + " 处回潮/异常，建议重新执行 purify。");
             return problems == 0 ? 0 : 1;

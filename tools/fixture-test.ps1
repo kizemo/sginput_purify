@@ -225,5 +225,16 @@ if ($diff4) {
 }
 
 Write-Host ""
+Write-Host "=== 13. 默认台账路径（机器级唯一台账）验收 ===" -ForegroundColor Cyan
+$machineLedger = Join-Path $env:ProgramData 'SogouInputPurify\purify-manifest.json'
+$localLedger   = Join-Path (Split-Path $exe -Parent) 'purify-manifest.json'
+$machineBefore = if (Test-Path $machineLedger) { (Get-FileHash $machineLedger -Algorithm SHA256).Hash } else { 'ABSENT' }
+Assert (-not (Test-Path $localLedger)) "exe 同目录不存在分裂台账（旧的默认路径产物已清理）"
+& $exe verify --root $sg --report "$fix\reports" | Out-Null
+$machineAfter = if (Test-Path $machineLedger) { (Get-FileHash $machineLedger -Algorithm SHA256).Hash } else { 'ABSENT' }
+Assert ($machineBefore -eq $machineAfter) "只读 verify 未改动机器级台账"
+Assert (-not (Test-Path $localLedger)) "未指定 --manifest 时不会在 exe 同目录生成分裂台账"
+Assert ($machineBefore -ne 'ABSENT') "机器级台账存在（权威台账唯一）"
+
 if ($fail -eq 0) { Write-Host "夹具验收全部通过" -ForegroundColor Green; exit 0 }
 else { Write-Host ("夹具验收失败项: " + $fail) -ForegroundColor Red; exit 1 }

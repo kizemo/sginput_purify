@@ -587,6 +587,17 @@ namespace SgPurify
         {
             string ruleName = "sginput_purify_block_" + Path.GetFileNameWithoutExtension(pa.Target);
             string outp;
+            // 幂等：本工具可反复运行，不查重就会叠出多条同名规则。
+            // 判据取「输出里是否出现规则名」，中英文系统都成立（查不到时只打印"没有匹配的规则"）。
+            string probe;
+            Util.Run("netsh.exe", "advfirewall firewall show rule name=\"" + ruleName + "\"", out probe);
+            if (probe != null && probe.IndexOf(ruleName, StringComparison.OrdinalIgnoreCase) >= 0)
+            {
+                rec.name = ruleName;
+                res.Done++;
+                Log.Ok("出站阻断规则已在位（不重复添加）: " + ruleName);
+                return;
+            }
             int rc = Util.Run("netsh.exe",
                 "advfirewall firewall add rule name=\"" + ruleName + "\" dir=out program=\"" + pa.Target + "\" action=block enable=yes",
                 out outp);
