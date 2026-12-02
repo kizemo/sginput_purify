@@ -1,0 +1,626 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Globalization;
+using System.ServiceProcess;
+using System.IO;
+using System.Text;
+using System.Text.RegularExpressions;
+using Microsoft.Win32;
+
+namespace SgPurify
+{
+    public class ComponentInfo
+    {
+        public string Name = "";
+        public string Path = "";
+        public string Title = "";
+        public string Reason = "";
+        public string Tier = "";
+        public string Cost = "";
+        public string Versions = "";
+        public long Size = 0;
+        public bool Known = false;
+        public bool Quarantined = false;
+    }
+
+    public class ProcInfo
+    {
+        public string Name = "";
+        public string Path = "";
+        public int Pid = 0;
+        public bool Noise = false;
+        public bool Core = false;
+    }
+
+    public class SvcInfo
+    {
+        public string Name = "";
+        public string DisplayName = "";
+        public string State = "";
+        public string StartMode = "";
+        public string PathName = "";
+    }
+
+    public class TaskInfo
+    {
+        public string Name = "";
+        public string State = "";
+    }
+
+    public class RunEntry
+    {
+        public string Hive = "";
+        public string Path = "";
+        public string Name = "";
+        public string Value = "";
+    }
+
+    public class RegVal
+    {
+        public string Hive = "";
+        public string Path = "";
+        public string Name = "";
+        public string Value = "";
+        public string Kind = "";
+    }
+
+    public class ScanResult
+    {
+        public string Root = "";
+        public string Version = "";
+        public string QuarantineRoot = "";
+        public List<ComponentInfo> Components = new List<ComponentInfo>();
+        public List<ProcInfo> Processes = new List<ProcInfo>();
+        public List<SvcInfo> Services = new List<SvcInfo>();
+        public List<TaskInfo> Tasks = new List<TaskInfo>();
+        public List<RunEntry> RunEntries = new List<RunEntry>();
+        public List<RegVal> RegValues = new List<RegVal>();
+        public bool SogouInstalled = false;
+
+        public long TotalComponentSize
+        {
+            get { long t = 0; for (int i = 0; i < Components.Count; i++) t += Components[i].Size; return t; }
+        }
+    }
+
+    public static class Scanner
+    {
+        static readonly Regex SogouRx = new Regex(@"(?i)sogou|sgtool|sogoucloud|sgdownload|sogouime|sgim_|biz_");
+
+        // ---------------- 安装根目录定位 ----------------
+        public static string FindRoot(string overrideRoot)
+        {
+            if (!string.IsNullOrEmpty(overrideRoot) && Directory.Exists(overrideRoot)) return overrideRoot;
+
+            // 1) 卸载登记
+            string[] uninst = new string[]
+            {
+                "SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*",
+                "SOFTWARE\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*"
+            };
+            for (int v = 0; v < 2; v++)
+            {
+                RegistryKey h = Util.OpenKey(RegistryHive.LocalMachine, uninst[v].Substring(0, uninst[v].IndexOf("\\*")), false, v == 1);
+                if (h == null) continue;
+                foreach (string sub in h.GetSubKeyNames())
+                {
+                    RegistryKey k = h.OpenSubKey(sub);
+                    if (k == null) continue;
+                    string dn = k.GetValue("DisplayName") as string;
+                    string loc = k.GetValue("InstallLocation") as string;
+                    if (!string.IsNullOrEmpty(dn) && dn.IndexOf("搜狗", StringComparison.OrdinalIgnoreCase) >= 0
+                        && !string.IsNullOrEmpty(loc) && Directory.Exists(loc)) return loc;
+                }
+            }
+
+            // 2) 常见路径
+            string[] candidates = new string[]
+            {
+                @"D:\Program Files (x86)\SogouInput",
+                @"C:\Program Files (x86)\SogouInput",
+                @"C:\Program Files\SogouInput",
+                @"D:\Program Files\SogouInput"
+            };
+            for (int i = 0; i < candidates.Length; i++)
+                if (Directory.Exists(candidates[i])) return candidates[i];
+            return "";
+        }
+
+        // ---------------- 主扫描 ----------------
+        public static ScanResult Scan(string rootOverride)
+        {
+            ScanResult r = new ScanResult();
+            r.Root = FindRoot(rootOverride);
+            r.SogouInstalled = !string.IsNullOrEmpty(r.Root) && Directory.Exists(r.Root);
+            if (!r.SogouInstalled) return r;
+
+            r.QuarantineRoot = Path.Combine(r.Root, "Components.purified");
+
+            ScanComponents(r);
+            ScanProcesses(r);
+            ScanServices(r);
+            ScanTasks(r);
+            ScanRunKeys(r);
+            ScanRegistry(r);
+            return r;
+        }
+
+        static void ScanComponents(ScanResult r)
+        {
+            string comp = Path.Combine(r.Root, "Components");
+            if (!Directory.Exists(comp)) return;
+            string[] dirs = Directory.GetDirectories(comp);
+            Array.Sort(dirs);
+            for (int i = 0; i < dirs.Length; i++)
+            {
+                ComponentInfo c = new ComponentInfo();
+                c.Name = Path.GetFileName(dirs[i]);
+                c.Path = dirs[i];
+                c.Size = Util.DirSize(dirs[i]);
+                string[] vers = Directory.GetDirectories(dirs[i]);
+                Array.Sort(vers);
+                StringBuilder sb = new StringBuilder();
+                for (int v = 0; v < vers.Length; v++)
+                {
+                    if (sb.Length > 0) sb.Append(", ");
+                    sb.Append(Path.GetFileName(vers[v]));
+                }
+                c.Versions = sb.ToString();
+                ComponentRule rule = Catalog.Find(c.Name);
+                if (rule != null)
+                {
+                    c.Known = true; c.Title = rule.Title; c.Reason = rule.Reason;
+                    c.Tier = rule.Tier; c.Cost = rule.Cost;
+                }
+                r.Components.Add(c);
+            }
+        }
+
+        static void ScanProcesses(ScanResult r)
+        {
+            foreach (Process p in Process.GetProcesses())
+            {
+                string pn = "";
+                string path = "";
+                try { pn = p.ProcessName; } catch { continue; }
+                try { path = p.MainModule.FileName; } catch { }
+                bool isSogou = SogouRx.IsMatch(pn) || (path != null && path.IndexOf("Sogou", StringComparison.OrdinalIgnoreCase) >= 0);
+                if (!isSogou) continue;
+                ProcInfo pi = new ProcInfo();
+                pi.Name = pn + ".exe";
+                pi.Path = path;
+                pi.Pid = p.Id;
+                pi.Noise = Contains(Catalog.NoiseProcesses, pn);
+                pi.Core = Contains(Catalog.CoreProcesses, pn);
+                r.Processes.Add(pi);
+            }
+        }
+
+        static bool Contains(string[] arr, string v)
+        {
+            for (int i = 0; i < arr.Length; i++)
+                if (string.Equals(arr[i], v, StringComparison.OrdinalIgnoreCase)) return true;
+            return false;
+        }
+
+        static void ScanServices(ScanResult r)
+        {
+            ServiceController[] all;
+            try { all = ServiceController.GetServices(); } catch { all = new ServiceController[0]; }
+            for (int i = 0; i < all.Length; i++)
+            {
+                ServiceController sc = all[i];
+                string name = "", disp = "";
+                try { name = sc.ServiceName; } catch { continue; }
+                try { disp = sc.DisplayName; } catch { }
+                if (!SogouRx.IsMatch(name) && !SogouRx.IsMatch(disp)) continue;
+
+                SvcInfo s = new SvcInfo();
+                s.Name = name;
+                s.DisplayName = disp;
+                try { s.State = sc.Status.ToString(); } catch { }
+
+                // 启动类型：sc qc 的输出标签在中文系统上是本地化的，
+                // 但取值（AUTO_START / DEMAND_START / DISABLED ...）始终是英文，按取值判定即可跨语言。
+                string outp;
+                Util.Run("sc.exe", "qc \"" + name + "\"", out outp);
+                string[] lines = outp.Split(new string[] { "\r\n", "\n" }, StringSplitOptions.None);
+                for (int j = 0; j < lines.Length; j++)
+                {
+                    string l = lines[j];
+                    if (l.Contains("AUTO_START")) s.StartMode = "AUTO_START";
+                    else if (l.Contains("DEMAND_START")) s.StartMode = "DEMAND_START";
+                    else if (l.Contains("DISABLED")) s.StartMode = "DISABLED";
+                    else if (l.Contains("SYSTEM_START")) s.StartMode = "SYSTEM_START";
+                    else if (l.Contains("BOOT_START")) s.StartMode = "BOOT_START";
+                }
+
+                // 服务路径：从注册表读 ImagePath，避免依赖本地化输出
+                RegistryKey sk = Util.OpenKey(RegistryHive.LocalMachine,
+                    "SYSTEM\\CurrentControlSet\\Services\\" + name, false, false);
+                if (sk == null) sk = Util.OpenKey(RegistryHive.LocalMachine,
+                    "SYSTEM\\CurrentControlSet\\Services\\" + name, false, true);
+                if (sk != null)
+                {
+                    s.PathName = Convert.ToString(sk.GetValue("ImagePath"));
+                    sk.Close();
+                }
+                r.Services.Add(s);
+            }
+        }
+
+        static void ScanTasks(ScanResult r)
+        {
+            string outp;
+            Util.Run("schtasks.exe", "/query /fo csv", out outp);
+            string[] lines = outp.Split(new string[] { "\r\n", "\n" }, StringSplitOptions.None);
+            for (int i = 1; i < lines.Length; i++)
+            {
+                string ln = lines[i];
+                if (string.IsNullOrEmpty(ln)) continue;
+                string[] cells = SplitCsv(ln);
+                if (cells.Length < 1) continue;
+                string name = cells[0].Trim();
+                if (name.Length == 0) continue;
+                if (!SogouRx.IsMatch(name)) continue;
+                TaskInfo t = new TaskInfo();
+                t.Name = name;
+                t.State = cells.Length > 2 ? cells[2].Trim() : "";
+                r.Tasks.Add(t);
+            }
+        }
+
+        static string[] SplitCsv(string line)
+        {
+            List<string> res = new List<string>();
+            StringBuilder cur = new StringBuilder();
+            bool q = false;
+            for (int i = 0; i < line.Length; i++)
+            {
+                char c = line[i];
+                if (q)
+                {
+                    if (c == '"')
+                    {
+                        if (i + 1 < line.Length && line[i + 1] == '"') { cur.Append('"'); i++; }
+                        else q = false;
+                    }
+                    else cur.Append(c);
+                }
+                else
+                {
+                    if (c == '"') q = true;
+                    else if (c == ',') { res.Add(cur.ToString()); cur.Length = 0; }
+                    else cur.Append(c);
+                }
+            }
+            res.Add(cur.ToString());
+            return res.ToArray();
+        }
+
+        static void ScanRunKeys(ScanResult r)
+        {
+            string[] paths = new string[]
+            {
+                "Software\\Microsoft\\Windows\\CurrentVersion\\Run",
+                "Software\\Microsoft\\Windows\\CurrentVersion\\RunOnce",
+                "Software\\Microsoft\\Windows\\CurrentVersion\\RunServices"
+            };
+            RegistryHive[] hives = new RegistryHive[] { RegistryHive.CurrentUser, RegistryHive.LocalMachine };
+            for (int h = 0; h < hives.Length; h++)
+            {
+                for (int p = 0; p < paths.Length; p++)
+                {
+                    for (int v = 0; v < 2; v++)
+                    {
+                        RegistryKey k = Util.OpenKey(hives[h], paths[p], false, v == 1);
+                        if (k == null) continue;
+                        foreach (string name in k.GetValueNames())
+                        {
+                            string val = k.GetValue(name) as string;
+                            if (val == null) continue;
+                            if (!SogouRx.IsMatch(name) && !SogouRx.IsMatch(val)) continue;
+                            RunEntry e = new RunEntry();
+                            e.Hive = hives[h] == RegistryHive.CurrentUser ? "HKCU" : "HKLM";
+                            e.Path = paths[p];
+                            e.Name = name;
+                            e.Value = val;
+                            r.RunEntries.Add(e);
+                            break; // 同一 key 只取一次（32/64 视图重复）
+                        }
+                    }
+                }
+            }
+            // 启动文件夹
+            string[] folders = new string[]
+            {
+                Environment.GetFolderPath(Environment.SpecialFolder.Startup),
+                Environment.GetFolderPath(Environment.SpecialFolder.CommonStartup)
+            };
+            for (int i = 0; i < folders.Length; i++)
+            {
+                if (!Directory.Exists(folders[i])) continue;
+                string[] files = Directory.GetFiles(folders[i]);
+                for (int f = 0; f < files.Length; f++)
+                {
+                    if (!SogouRx.IsMatch(Path.GetFileName(files[f]))) continue;
+                    RunEntry e = new RunEntry();
+                    e.Hive = "FOLDER";
+                    e.Path = folders[i];
+                    e.Name = Path.GetFileName(files[f]);
+                    e.Value = files[f];
+                    r.RunEntries.Add(e);
+                }
+            }
+        }
+
+        static void ScanRegistry(ScanResult r)
+        {
+            string[] keys = new string[]
+            {
+                "Software\\SogouInput",
+                "Software\\SogouInput\\Update",
+                "Software\\SogouInput\\SGBizProm",
+                "Software\\SogouInput\\General",
+                "Software\\SogouInput\\SearchEngine",
+                "Software\\SogouInput\\KernelReport",
+                "Software\\SogouInput\\LongConn"
+            };
+            for (int i = 0; i < keys.Length; i++)
+            {
+                RegistryKey k = Util.OpenKey(RegistryHive.CurrentUser, keys[i], false, false);
+                if (k == null) continue;
+                foreach (string name in k.GetValueNames())
+                {
+                    RegVal v = new RegVal();
+                    v.Hive = "HKCU"; v.Path = keys[i]; v.Name = name;
+                    v.Value = Convert.ToString(k.GetValue(name), CultureInfo.InvariantCulture);
+                    v.Kind = k.GetValueKind(name).ToString();
+                    r.RegValues.Add(v);
+                }
+            }
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // 净化计划
+    // ------------------------------------------------------------------
+    public class PlannedAction
+    {
+        public string Kind = "";
+        public string Target = "";
+        public string Detail = "";
+        public string Reason = "";
+        public string Cost = "";
+        public long Size = 0;
+        public bool Warning = false;
+    }
+
+    public class Options
+    {
+        public string Profile = "balanced";
+        public string Scope = "full";   // full = 全部动作；file = 只隔离文件（夹具/演练用）
+        public bool DryRun = false;
+        public bool AssumeYes = false;
+        public bool KeepCloud = false;
+        public bool KeepTool = false;
+        public bool KeepRenderer = false;
+        public bool KeepHandInput = false;
+        public bool BlockNetwork = false;
+        public string RootOverride = "";
+        public bool PurgeOptional = false;
+        public string Only = "";      // 只执行这些编号（1 基，见 plan 输出序号）
+        public string Except = "";    // 跳过这些编号（1 基，见 plan 输出序号）
+    }
+
+    public static class Planner
+    {
+        public static List<PlannedAction> Build(ScanResult s, Options o)
+        {
+            List<PlannedAction> list = new List<PlannedAction>();
+
+            // --- 1. 组件隔离 ---
+            for (int i = 0; i < s.Components.Count; i++)
+            {
+                ComponentInfo c = s.Components[i];
+                if (!c.Known) continue;
+                bool take = (c.Tier == "core");
+                if (c.Tier == "optional")
+                {
+                    if (c.Name == "SGRender" && o.KeepRenderer) take = false;
+                    else if (c.Name == "HandInput" && o.KeepHandInput) take = false;
+                    else take = o.PurgeOptional;
+                }
+                if (!take) continue;
+                PlannedAction pa = new PlannedAction();
+                pa.Kind = "quarantineDir";
+                pa.Target = c.Path;
+                pa.Detail = c.Title + " (" + c.Name + ") " + Util.HumanSize(c.Size);
+                pa.Reason = c.Reason;
+                pa.Cost = c.Cost;
+                pa.Size = c.Size;
+                pa.Warning = (c.Tier == "optional");
+                list.Add(pa);
+            }
+
+            // --- 2. 主程序目录里的噪声可执行文件 ---
+            string appDir = FindAppDir(s.Root);
+            if (appDir != "")
+            {
+                string[] exes = new string[] { "SGTool.exe", "SogouCloud.exe", "SGDownload.exe" };
+                for (int i = 0; i < exes.Length; i++)
+                {
+                    string p = Path.Combine(appDir, exes[i]);
+                    if (!File.Exists(p)) continue;
+                    if (exes[i] == "SGTool.exe" && o.KeepTool) continue;
+                    if (exes[i] == "SogouCloud.exe" && o.KeepCloud) continue;
+                    PlannedAction pa = new PlannedAction();
+                    pa.Kind = "quarantineFile";
+                    pa.Target = p;
+                    pa.Detail = exes[i] + " " + Util.HumanSize(Util.FileSize(p));
+                    pa.Reason = exes[i] == "SGTool.exe"
+                        ? "托盘工具/推广弹窗宿主与属性面板；隔离后状态栏与属性面板消失（--keep-tool 可保留）"
+                        : (exes[i] == "SogouCloud.exe"
+                            ? "云输入常驻进程与长连接心跳（--keep-cloud 可保留）"
+                            : "组件下载器，隔离后组件无法被静默下载");
+                    pa.Size = Util.FileSize(p);
+                    pa.Warning = (exes[i] == "SGTool.exe");
+                    list.Add(pa);
+                }
+            }
+
+            // --- 2b. 扩展功能管理器（推广类扩展的总管，留在原地就还有机会拉起广告） ---
+            string compMgr = Path.Combine(s.Root, "Components", "SogouComMgr.exe");
+            if (File.Exists(compMgr))
+            {
+                PlannedAction pa = new PlannedAction();
+                pa.Kind = "quarantineFile";
+                pa.Target = compMgr;
+                pa.Detail = "SogouComMgr.exe " + Util.HumanSize(Util.FileSize(compMgr));
+                pa.Reason = "扩展功能管理器：负责拉起和维护推广类扩展（PDF 右键扩展、推广弹窗入口等）；与输入法输入本身无关";
+                pa.Cost = "隔离后搜狗的扩展功能面板不可用（输入法本体、词库、皮肤不受影响）";
+                pa.Size = Util.FileSize(compMgr);
+                pa.Warning = true;
+                list.Add(pa);
+            }
+
+            // --- 3. 禁用自更新/自修复服务（关键：不隔离也会被下载回来） ---
+            for (int i = 0; i < s.Services.Count; i++)
+            {
+                SvcInfo svc = s.Services[i];
+                bool take = false;
+                for (int k = 0; k < Catalog.NoiseServices.Length; k++)
+                    if (string.Equals(Catalog.NoiseServices[k], svc.Name, StringComparison.OrdinalIgnoreCase)) take = true;
+                if (!take) continue;
+                PlannedAction pa = new PlannedAction();
+                pa.Kind = "serviceDisable";
+                pa.Target = svc.Name;
+                pa.Detail = "服务 " + svc.Name + " 当前启动类型 " + svc.StartMode + "，状态 " + svc.State;
+                pa.Reason = "自更新/自动修复通道：组件管理器(biz_helper)与 SogouSvc 都带 DownloadService+integrity+recovery，保留它等于允许被隔离的组件被自动下载回来";
+                list.Add(pa);
+            }
+
+            // --- 4. 终止后台噪声进程 ---
+            List<string> seenProc = new List<string>();
+            for (int i = 0; i < s.Processes.Count; i++)
+            {
+                ProcInfo p = s.Processes[i];
+                if (!p.Noise) continue;
+                if (p.Path != null && p.Path.StartsWith(s.QuarantineRoot, StringComparison.OrdinalIgnoreCase)) continue;
+                if (seenProc.Contains(p.Name)) continue;
+                seenProc.Add(p.Name);
+                PlannedAction pa = new PlannedAction();
+                pa.Kind = "killProc";
+                pa.Target = p.Name;
+                pa.Detail = p.Name + " PID=" + p.Pid + (string.IsNullOrEmpty(p.Path) ? "" : "  " + p.Path);
+                pa.Reason = "与输入无关的后台常驻进程";
+                list.Add(pa);
+            }
+
+            // --- 5. 注册表降噪 ---
+            for (int i = 0; i < Catalog.RegDwordZero.Length; i++)
+            {
+                string full = Catalog.RegDwordZero[i];
+                string hive = full.Substring(0, full.IndexOf('\\'));
+                string rest = full.Substring(full.IndexOf('\\') + 1);
+                int slash = rest.LastIndexOf('\\');
+                string keyPath = slash > 0 ? rest.Substring(0, slash) : "";
+                string valName = slash > 0 ? rest.Substring(slash + 1) : rest;
+                PlannedAction pa = new PlannedAction();
+                pa.Kind = "regSet";
+                pa.Target = full;
+                pa.Detail = full + "  =  0  (DWORD)";
+                pa.Reason = "关闭该开关（自动更新 / 推广统计 / 右键菜单 / 搜索劫持）";
+                list.Add(pa);
+            }
+
+            // --- 6. 自启项 ---
+            for (int i = 0; i < s.RunEntries.Count; i++)
+            {
+                RunEntry e = s.RunEntries[i];
+                PlannedAction pa = new PlannedAction();
+                pa.Kind = "runDelete";
+                pa.Target = e.Hive + "\\" + e.Path + "\\" + e.Name;
+                pa.Detail = e.Hive + "\\" + e.Path + "\\" + e.Name + " = " + e.Value;
+                pa.Reason = "搜狗自启项，登录即拉起后台进程";
+                list.Add(pa);
+            }
+
+            // --- 7. 计划任务 ---
+            for (int i = 0; i < s.Tasks.Count; i++)
+            {
+                TaskInfo t = s.Tasks[i];
+                PlannedAction pa = new PlannedAction();
+                pa.Kind = "taskDisable";
+                pa.Target = t.Name;
+                pa.Detail = t.Name + " 状态=" + t.State;
+                pa.Reason = "搜狗计划任务（自动更新/推广触发）";
+                list.Add(pa);
+            }
+
+            // --- 8. 网络阻断（可选） ---
+            if (o.BlockNetwork)
+            {
+                string[] blocked = new string[]
+                {
+                    Path.Combine(appDir, "SogouCloud.exe"),
+                    Path.Combine(appDir, "SGTool.exe")
+                };
+                for (int i = 0; i < blocked.Length; i++)
+                {
+                    if (!File.Exists(blocked[i]) && i == 1) continue;
+                    PlannedAction pa = new PlannedAction();
+                    pa.Kind = "fwBlock";
+                    pa.Target = blocked[i];
+                    pa.Detail = "出站阻断 " + blocked[i];
+                    pa.Reason = "彻底掐断该进程的所有出站连接（上报/推送），不影响本机输入";
+                    list.Add(pa);
+                }
+            }
+
+            // 顺序修正：必须先终止进程，再隔离文件。
+            // Windows 会锁定正在运行的 exe（SGTool.exe / SogouCloud.exe 此刻正在跑），
+            // 直接改名会报「另一个进程正在使用该文件」，隔离必然失败。
+            List<PlannedAction> ordered = new List<PlannedAction>();
+            for (int i = 0; i < list.Count; i++) if (list[i].Kind == "killProc") ordered.Add(list[i]);
+            for (int i = 0; i < list.Count; i++) if (list[i].Kind != "killProc") ordered.Add(list[i]);
+            list = ordered;
+
+            if (o.Scope != "full")
+            {
+                List<PlannedAction> filtered = new List<PlannedAction>();
+                for (int i = 0; i < list.Count; i++)
+                {
+                    bool take = false;
+                    if (o.Scope == "file") take = (list[i].Kind == "quarantineDir" || list[i].Kind == "quarantineFile");
+                    else if (o.Scope == "reg") take = (list[i].Kind == "regSet");
+                    if (take) filtered.Add(list[i]);
+                }
+                return filtered;
+            }
+
+            return list;
+        }
+
+        public static string FindAppDir(string root)
+        {
+            if (string.IsNullOrEmpty(root)) return "";
+            try
+            {
+                string[] dirs = Directory.GetDirectories(root);
+                Regex rx = new Regex(@"^\d+\.\d+\.\d+");
+                string best = "";
+                for (int i = 0; i < dirs.Length; i++)
+                {
+                    string n = Path.GetFileName(dirs[i]);
+                    if (!rx.IsMatch(n)) continue;
+                    if (n == "Components" || n == "SogouExe") continue;
+                    if (best == "" || string.Compare(n, Path.GetFileName(best)) > 0) best = dirs[i];
+                }
+                return best;
+            }
+            catch { return ""; }
+        }
+    }
+}

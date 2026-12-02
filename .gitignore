@@ -1,0 +1,14 @@
+# 构建产物与发布包（exe 走 GitHub Release 资产，不入库）
+dist/
+release/
+
+# 运行现场：工作目录、报告、日志
+work/
+reports/
+*.log
+
+# 一次性补丁脚本（历史过程件）
+tools/patch*
+
+# 海报原图（成品进 assets/）
+sginput-purify-poster*

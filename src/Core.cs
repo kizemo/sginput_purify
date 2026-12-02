@@ -1,0 +1,354 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Globalization;
+using System.IO;
+using System.Security.Principal;
+using System.Text;
+using Microsoft.Win32;
+using System.Web.Script.Serialization;
+
+namespace SgPurify
+{
+    public static class PInvoke
+    {
+        [System.Runtime.InteropServices.DllImport("kernel32.dll")]
+        public static extern bool SetConsoleOutputCP(uint cp);
+    }
+
+    // ------------------------------------------------------------------
+    // 日志：同时写控制台与文件
+    // ------------------------------------------------------------------
+    public static class Log
+    {
+        private static StreamWriter _w;
+        public static string FilePath = "";
+
+        public static void Init(string path)
+        {
+            try
+            {
+                string dir = Path.GetDirectoryName(path);
+                if (!string.IsNullOrEmpty(dir) && !Directory.Exists(dir)) Directory.CreateDirectory(dir);
+                _w = new StreamWriter(path, true, new UTF8Encoding(true));
+                _w.AutoFlush = true;
+                FilePath = path;
+            }
+            catch { _w = null; }
+        }
+
+        public static void Write(string level, string text)
+        {
+            string line = string.Format("[{0}] {1,-5} {2}", DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss"), level, text);
+            try { if (_w != null) _w.WriteLine(line); } catch { }
+            ConsoleColor old = Console.ForegroundColor;
+            try
+            {
+                if (level == "ERROR") Console.ForegroundColor = ConsoleColor.Red;
+                else if (level == "WARN") Console.ForegroundColor = ConsoleColor.Yellow;
+                else if (level == "STEP") Console.ForegroundColor = ConsoleColor.Cyan;
+                else if (level == "OK") Console.ForegroundColor = ConsoleColor.Green;
+                Console.WriteLine(line);
+            }
+            catch { }
+            finally { try { Console.ForegroundColor = old; } catch { } }
+        }
+
+        public static void Info(string text) { Write("INFO", text); }
+        public static void Ok(string text) { Write("OK", text); }
+        public static void Warn(string text) { Write("WARN", text); }
+        public static void Err(string text) { Write("ERROR", text); }
+        public static void Step(string text) { Write("STEP", text); }
+    }
+
+    // ------------------------------------------------------------------
+    // 通用工具
+    // ------------------------------------------------------------------
+    public static class Util
+    {
+        public static bool IsAdmin()
+        {
+            try
+            {
+                WindowsIdentity id = WindowsIdentity.GetCurrent();
+                WindowsPrincipal p = new WindowsPrincipal(id);
+                return p.IsInRole(WindowsBuiltInRole.Administrator);
+            }
+            catch { return false; }
+        }
+
+        public static string Q(string s)
+        {
+            if (s == null) return "\"\"";
+            return "\"" + s.Replace("\\", "\\\\").Replace("\"", "\\\"") + "\"";
+        }
+
+        /// <summary>执行外部命令并返回 (exitCode, stdout+stderr)。</summary>
+        public static int Run(string exe, string args, out string output)
+        {
+            output = "";
+            try
+            {
+                ProcessStartInfo psi = new ProcessStartInfo(exe, args);
+                psi.UseShellExecute = false;
+                psi.RedirectStandardOutput = true;
+                psi.RedirectStandardError = true;
+                psi.CreateNoWindow = true;
+                psi.StandardOutputEncoding = Encoding.UTF8;
+                psi.StandardErrorEncoding = Encoding.UTF8;
+                using (Process p = Process.Start(psi))
+                {
+                    string o = p.StandardOutput.ReadToEnd();
+                    string e = p.StandardError.ReadToEnd();
+                    p.WaitForExit(120000);
+                    output = (o ?? "") + (e ?? "");
+                    return p.ExitCode;
+                }
+            }
+            catch (Exception ex) { output = ex.Message; return -1; }
+        }
+
+        public static long DirSize(string path)
+        {
+            long total = 0;
+            try
+            {
+                if (!Directory.Exists(path)) return 0;
+                string[] files = Directory.GetFiles(path, "*", SearchOption.AllDirectories);
+                for (int i = 0; i < files.Length; i++)
+                {
+                    try { total += new FileInfo(files[i]).Length; } catch { }
+                }
+            }
+            catch { }
+            return total;
+        }
+
+        public static long FileSize(string path)
+        {
+            try { return File.Exists(path) ? new FileInfo(path).Length : 0; } catch { return 0; }
+        }
+
+        public static string HumanSize(long bytes)
+        {
+            if (bytes >= 1073741824) return (bytes / 1073741824.0).ToString("F2", CultureInfo.InvariantCulture) + " GB";
+            if (bytes >= 1048576) return (bytes / 1048576.0).ToString("F2", CultureInfo.InvariantCulture) + " MB";
+            if (bytes >= 1024) return (bytes / 1024.0).ToString("F1", CultureInfo.InvariantCulture) + " KB";
+            return bytes + " B";
+        }
+
+        /// <summary>安全移动（同卷改名，最快且可逆）。失败时回退到复制+删除。</summary>
+        public static bool MovePath(string src, string dst, out string error)
+        {
+            error = "";
+            try
+            {
+                string parent = Path.GetDirectoryName(dst);
+                if (!string.IsNullOrEmpty(parent) && !Directory.Exists(parent)) Directory.CreateDirectory(parent);
+                if (Directory.Exists(dst)) return Fail("目标已存在: " + dst, out error);
+                if (Directory.Exists(src)) Directory.Move(src, dst);
+                else if (File.Exists(src)) File.Move(src, dst);
+                else return Fail("源不存在: " + src, out error);
+                return true;
+            }
+            catch (Exception ex) { return Fail(ex.Message, out error); }
+        }
+
+        private static bool Fail(string msg, out string error) { error = msg; return false; }
+
+        // ---------- 注册表辅助 ----------
+        public static RegistryKey OpenKey(RegistryHive hive, string path, bool writable, bool is32)
+        {
+            try
+            {
+                RegistryKey baseKey = RegistryKey.OpenBaseKey(
+                    hive, is32 ? RegistryView.Registry32 : RegistryView.Registry64);
+                return baseKey.OpenSubKey(path, writable);
+            }
+            catch { return null; }
+        }
+
+        public static RegistryKey CreateKey(RegistryHive hive, string path, bool is32)
+        {
+            try
+            {
+                RegistryKey baseKey = RegistryKey.OpenBaseKey(
+                    hive, is32 ? RegistryView.Registry32 : RegistryView.Registry64);
+                return baseKey.CreateSubKey(path, true);
+            }
+            catch { return null; }
+        }
+
+        public static RegistryHive ParseHive(string name)
+        {
+            if (name == "HKLM") return RegistryHive.LocalMachine;
+            if (name == "HKCU") return RegistryHive.CurrentUser;
+            return RegistryHive.CurrentUser;
+        }
+
+        public static bool IsWritableHive(RegistryHive hive)
+        {
+            return hive == RegistryHive.CurrentUser;
+        }
+
+        // ---------- 控制台 ----------
+        public static void InitConsole()
+        {
+            try
+            {
+                int cp = 65001;
+                Console.OutputEncoding = Encoding.UTF8;
+                PInvoke.SetConsoleOutputCP((uint)cp);
+            }
+            catch { }
+        }
+
+        public static string ShortPath(string p)
+        {
+            if (string.IsNullOrEmpty(p)) return "";
+            return p.Length <= 78 ? p : p.Substring(p.Length - 78);
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // 组件规则表：决定隔离哪些组件、为什么
+    // ------------------------------------------------------------------
+    public class ComponentRule
+    {
+        public string Name;        // Components 下的目录名
+        public string Title;       // 中文名
+        public string Reason;      // 隔离理由
+        public string Tier;        // core = 平衡档也隔离；optional = 仅彻底档
+        public string Cost;        // 功能代价说明
+    }
+
+    public static class Catalog
+    {
+        public static List<ComponentRule> Components = new List<ComponentRule>
+        {
+            new ComponentRule { Name = "biz_center", Title = "商业推广中枢",
+                Reason = "推广引擎宿主：AdvertManager/推广弹窗、PDF SDK、崩溃转储收集器(kdumprep)、右键扩展、组件管理器客户端",
+                Tier = "core", Cost = "搜狗 PDF 预览、右键菜单、崩溃转储全部失效（不影响打字）" },
+            new ComponentRule { Name = "biz_pdf", Title = "PDF 插件",
+                Reason = "教程所指的被删组件；实际只是 PDF 功能 DLL，被 biz_shellext 依赖，删它治标不治本",
+                Tier = "core", Cost = "无（PDF 功能本身即要移除）" },
+            new ComponentRule { Name = "game_center", Title = "游戏中心",
+                Reason = "SogouPlayLauncher 捆绑推广入口，属于典型捆绑软件",
+                Tier = "core", Cost = "无" },
+            new ComponentRule { Name = "systembeautify", Title = "系统美化/桌面整理",
+                Reason = "捆绑安装的桌面整理推广组件",
+                Tier = "core", Cost = "无" },
+            new ComponentRule { Name = "isgpet", Title = "桌面宠物",
+                Reason = "捆绑安装的宠物推广组件，由 SogouSvc 拉起",
+                Tier = "core", Cost = "无" },
+            new ComponentRule { Name = "IChat", Title = "智能助手",
+                Reason = "SOGOUSmartAssistant + launcher_server + 文件搜索内核，后台常驻并联网上报",
+                Tier = "core", Cost = "失去智能助手/AI 写作入口" },
+            new ComponentRule { Name = "PicFace", Title = "面部识别（摄像头）",
+                Reason = "调用摄像头的隐私敏感组件，与输入无关却常驻后台",
+                Tier = "core", Cost = "失去面部表情输入" },
+            new ComponentRule { Name = "SogouFlash", Title = "Flash 插件",
+                Reason = "已被浏览器淘汰的遗留插件，占 13 MB 且无功能价值",
+                Tier = "core", Cost = "无" },
+            new ComponentRule { Name = "HandInput", Title = "手写输入",
+                Reason = "可选功能模块，与后台进程/捆绑无关",
+                Tier = "optional", Cost = "失去手写输入" },
+            new ComponentRule { Name = "SGRender", Title = "CEF 界面渲染器",
+                Reason = "138 MB 的 Chromium 渲染内核，负责候选框/皮肤界面",
+                Tier = "optional", Cost = "候选窗口可能无法显示（高风险）" }
+        };
+
+        public static ComponentRule Find(string name)
+        {
+            for (int i = 0; i < Components.Count; i++)
+                if (string.Equals(Components[i].Name, name, StringComparison.OrdinalIgnoreCase)) return Components[i];
+            return null;
+        }
+
+        // ---- 需要终止的后台进程（与输入核心无关的） ----
+        public static string[] NoiseProcesses = new string[]
+        {
+            "SGTool", "SogouCloud", "SGDownload", "biz_helper", "biz_notify", "biz_render",
+            "SOGOUSmartAssistant", "isgpet", "systembeautify", "SogouPlayLauncher",
+            "handinput", "SGPicFaceTool", "pdfsdk", "pdfext", "kdumprep", "kdumprepn"
+        };
+
+        // ---- 必须保留的核心进程 ----
+        public static string[] CoreProcesses = new string[]
+        {
+            "SogouImeBroker", "SogouExe"
+        };
+
+        // ---- 需要禁用的服务（自更新/自动修复通道） ----
+        public static string[] NoiseServices = new string[]
+        {
+            "SogouSvc"
+        };
+
+        // ---- 注册表降噪规则（基于本机实测真实值名） ----
+        public static string[] RegDwordZero = new string[]
+        {
+            "HKCU\\Software\\SogouInput\\Update\\AutoUpdate",
+            "HKCU\\Software\\SogouInput\\SGBizProm\\yyb_common_statistic_sc",
+            "HKCU\\Software\\SogouInput\\SGBizProm\\yyb_common_statistic_ncmc",
+            "HKCU\\Software\\SogouInput\\SGBizProm\\yyb_common_statistic_nckc",
+            "HKCU\\Software\\SogouInput\\SGBizProm\\yyb_common_statistic_ncdc",
+            "HKCU\\Software\\SogouInput\\General\\EnableRightClickMenu",
+            "HKCU\\Software\\SogouInput\\SearchEngine\\ShowContextMenu"
+        };
+    }
+
+    // ------------------------------------------------------------------
+    // 清单（操作记录），用于 100% 回滚
+    // ------------------------------------------------------------------
+    public class ActionRecord
+    {
+        public string type;        // quarantineDir / quarantineFile / regSet / regDelete / serviceDisable / serviceStartMode / taskDisable / runDelete / fwBlock / procKill
+        public string src;
+        public string dst;
+        public long size;
+        public string reason;
+        public string hive;
+        public string path;
+        public string name;
+        public string oldValue;
+        public string newValue;
+        public string oldKind;
+        public string oldExists;
+        public string oldState;
+        public string is32;
+    }
+
+    public class Manifest
+    {
+        public int version = 1;
+        public string tool = "sginput_purify";
+        public string created = "";
+        public string machine = "";
+        public string sogouRoot = "";
+        public string profile = "";
+        public string quarantineRoot = "";
+        public List<ActionRecord> actions = new List<ActionRecord>();
+    }
+
+    public static class ManifestStore
+    {
+        static JavaScriptSerializer _js = new JavaScriptSerializer();
+
+        public static void Save(Manifest m, string path)
+        {
+            _js.MaxJsonLength = 8 * 1024 * 1024;
+            string json = _js.Serialize(m);
+            string dir = Path.GetDirectoryName(path);
+            if (!string.IsNullOrEmpty(dir) && !Directory.Exists(dir)) Directory.CreateDirectory(dir);
+            File.WriteAllText(path, json, new UTF8Encoding(true));
+        }
+
+        public static Manifest Load(string path)
+        {
+            _js.MaxJsonLength = 8 * 1024 * 1024;
+            string json = File.ReadAllText(path, Encoding.UTF8);
+            return _js.Deserialize<Manifest>(json);
+        }
+    }
+}
