@@ -233,7 +233,7 @@ namespace SgPurify
             Console.WriteLine("  --keep-renderer    保留 SGRender CEF 渲染器");
             Console.WriteLine("  --keep-handinput   保留手写输入组件");
             Console.WriteLine("  --keep-broker      解除输入法核心 SogouImeBroker 的出站阻断（默认随 --block-network 一起阻断）");
-            Console.WriteLine("  --block-network    额外添加出站阻断防火墙规则");
+            Console.WriteLine("  --block-network    额外添加出站阻断防火墙规则（交互勾选时网络项默认不勾，--yes 时照常执行）");
             Console.WriteLine("  --only <编号列表>   只清理指定编号的项目（如 1,3-5），编号见 plan 输出的序号");
             Console.WriteLine("  --except <编号列表> 跳过指定编号的项目（如 2,4），与 --only 互斥");
             Console.WriteLine("  --dry-run          只显示不执行");
@@ -250,6 +250,8 @@ namespace SgPurify
             Log.Step("勾选逻辑自测：");
             int fail = Selector.SelfTest();
             fail += CloudPolicy.SelfTest();
+            Log.Step("进程保留语义自测（--keep-cloud / --keep-tool）：");
+            fail += Planner.SelfTest();
             if (fail == 0) { Log.Ok("SELFTEST_ALL_OK"); return 0; }
             Log.Err("SELFTEST_FAIL " + fail);
             return 1;
@@ -578,9 +580,9 @@ namespace SgPurify
                 ProcInfo p = s.Processes[i];
                 if (!p.Noise) continue;
                 // 用户明确要保留的功能（云输入等）不算回潮
-                if (o.KeepCloud && string.Equals(p.Name, "SogouCloud", StringComparison.OrdinalIgnoreCase))
+                if (o.KeepCloud && string.Equals(p.Name, "SogouCloud.exe", StringComparison.OrdinalIgnoreCase))
                 { Console.WriteLine("      [按需保留] " + p.Name + " PID=" + p.Pid + "（--keep-cloud：云输入/云词库/账号同步）"); continue; }
-                if (o.KeepTool && string.Equals(p.Name, "SGTool", StringComparison.OrdinalIgnoreCase))
+                if (o.KeepTool && string.Equals(p.Name, "SGTool.exe", StringComparison.OrdinalIgnoreCase))
                 { Console.WriteLine("      [按需保留] " + p.Name + " PID=" + p.Pid + "（--keep-tool）"); continue; }
                 alive++;
                 problems++;

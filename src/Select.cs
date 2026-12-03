@@ -75,9 +75,17 @@ namespace SgPurify
             Plan = plan;
             Vis = (vis < 1) ? 1 : vis;
             Sel = new bool[plan.Count];
-            for (int i = 0; i < Sel.Length; i++) Sel[i] = true;   // 默认全勾上
+            // v1.5.0：网络阻断项（fwBlock / hostsBlock）默认不勾，其余默认勾上。
+            // 断网是有功能代价的可选项，不应在用户未明确表态时默认执行。
+            for (int i = 0; i < Sel.Length; i++) Sel[i] = !IsNetworkBlock(plan[i].Kind);
             Cursor = 0;
             Top = 0;
+        }
+
+        // 网络阻断类动作（v1.5.0 起默认不勾）。stagingClean 属文件清理，不算网络阻断。
+        public static bool IsNetworkBlock(string kind)
+        {
+            return kind == "fwBlock" || kind == "hostsBlock";
         }
 
         // 返回 0=继续 1=用户确定 2=用户取消
@@ -286,7 +294,7 @@ namespace SgPurify
             try { Console.Clear(); } catch { }
             List<PlannedAction> plan = st.Plan;
             Console.WriteLine("==========================================================");
-            Console.WriteLine("  勾选本次要清理的项目（默认全部勾上，取消不想要的即可）");
+            Console.WriteLine("  勾选本次要清理的项目（网络阻断项默认不勾，其余默认勾上）");
             Console.WriteLine("----------------------------------------------------------");
             Console.WriteLine("  ↑↓ 移动    PgUp/PgDn 翻页    空格 勾选/取消");
             Console.WriteLine("  a 全选    n 全不选    i 反选    y 确定选择    q 取消");
@@ -330,8 +338,8 @@ namespace SgPurify
             if (kind == "regSet") return "-- 关闭注册表开关（统计 / 自动更新 / 右键菜单 / 搜索劫持）--";
             if (kind == "runDelete") return "-- 删除自启项 --";
             if (kind == "taskDisable") return "-- 禁用计划任务 --";
-            if (kind == "fwBlock") return "-- 防火墙出站阻断 --";
-            if (kind == "hostsBlock") return "-- 屏蔽下发域名（hosts）--";
+            if (kind == "fwBlock") return "-- 防火墙出站阻断（默认不勾，需要断网请手动勾选）--";
+            if (kind == "hostsBlock") return "-- 屏蔽下发域名（hosts，默认不勾）--";
             if (kind == "stagingClean") return "-- 清理回潮暂存区 --";
             if (kind == "fwUnblock") return "-- 解除防火墙出站阻断（放行云功能）--";
             if (kind == "unquarantineFile") return "-- 把已隔离的文件放回原位（放行云功能）--";
@@ -355,6 +363,15 @@ namespace SgPurify
             fail += Check("down down up 后空格", RunScript(plan, "down down up space y"), "1,3,4,5");
             fail += Check("home 后空格", RunScript(plan, "home space y"), "2,3,4,5");
             fail += Check("q 取消", RunScript(plan, "q"), "CANCEL");
+
+            // v1.5.0：混合计划判别性断言——网络阻断项默认不勾，其余默认勾上
+            // 混合计划编号：1=quarantineDir 2=fwBlock 3=hostsBlock 4=stagingClean 5=regSet
+            List<PlannedAction> mixed = FakeMixedPlan();
+            fail += Check("混合计划默认不勾网络项", RunScript(mixed, "y"), "1,4,5");
+            fail += Check("混合计划 a 全选含网络项", RunScript(mixed, "a y"), "1,2,3,4,5");
+            fail += Check("混合计划 n 全不选", RunScript(mixed, "n y"), "");
+            fail += Check("混合计划手动勾上 fwBlock", RunScript(mixed, "down space y"), "1,2,4,5");
+            fail += Check("混合计划 i 反选只剩网络项", RunScript(mixed, "i y"), "2,3");
 
             // 编号解析
             string err;
@@ -393,6 +410,24 @@ namespace SgPurify
                 pa.Detail = "假组件 " + i;
                 pa.Reason = "自测用";
                 pa.Size = 1024 * i;
+                plan.Add(pa);
+            }
+            return plan;
+        }
+
+        // 混合类型假计划：1=quarantineDir 2=fwBlock 3=hostsBlock 4=stagingClean 5=regSet
+        static List<PlannedAction> FakeMixedPlan()
+        {
+            string[] kinds = new string[] { "quarantineDir", "fwBlock", "hostsBlock", "stagingClean", "regSet" };
+            List<PlannedAction> plan = new List<PlannedAction>();
+            for (int i = 0; i < kinds.Length; i++)
+            {
+                PlannedAction pa = new PlannedAction();
+                pa.Kind = kinds[i];
+                pa.Target = "C:\\fake\\m" + (i + 1);
+                pa.Detail = "假混合项 " + (i + 1);
+                pa.Reason = "自测用";
+                pa.Size = 1024;
                 plan.Add(pa);
             }
             return plan;

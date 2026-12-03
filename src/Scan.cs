@@ -421,6 +421,47 @@ namespace SgPurify
 
     public static class Planner
     {
+        // v1.5.0 修复：ProcInfo.Name 带 .exe 后缀（扫描时按 pn + ".exe" 拼接），
+        // 旧比对用裸进程名，导致 --keep-cloud / --keep-tool 豁免永远不命中：
+        // purify 会误杀云输入进程，verify 会把按需保留的进程误报为回潮。
+        // 统一剥掉扩展名再比较，两种名字形态都兼容。
+        public static bool IsKeptProc(ProcInfo p, Options o)
+        {
+            string n = p.Name == null ? "" : p.Name;
+            if (n.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)) n = n.Substring(0, n.Length - 4);
+            if (o.KeepCloud && string.Equals(n, "SogouCloud", StringComparison.OrdinalIgnoreCase)) return true;
+            if (o.KeepTool && string.Equals(n, "SGTool", StringComparison.OrdinalIgnoreCase)) return true;
+            return false;
+        }
+
+        // 进程保留语义自测：好/坏样本成对，交叉负对照防误豁免
+        public static int SelfTest()
+        {
+            int fail = 0;
+            fail += CheckKeep("keep-cloud 豁免 SogouCloud.exe", "SogouCloud.exe", true, false, true);
+            fail += CheckKeep("无 keep-cloud 时 SogouCloud.exe 不豁免", "SogouCloud.exe", false, false, false);
+            fail += CheckKeep("裸进程名 SogouCloud 也豁免", "SogouCloud", true, false, true);
+            fail += CheckKeep("keep-tool 豁免 SGTool.exe", "SGTool.exe", false, true, true);
+            fail += CheckKeep("无 keep-tool 时 SGTool.exe 不豁免", "SGTool.exe", false, false, false);
+            fail += CheckKeep("keep-tool 不豁免 SogouCloud.exe", "SogouCloud.exe", false, true, false);
+            fail += CheckKeep("keep-cloud 不豁免 SGTool.exe", "SGTool.exe", true, false, false);
+            fail += CheckKeep("无关进程 SGDownload.exe 永不豁免", "SGDownload.exe", true, true, false);
+            return fail;
+        }
+
+        static int CheckKeep(string name, string procName, bool keepCloud, bool keepTool, bool want)
+        {
+            ProcInfo p = new ProcInfo();
+            p.Name = procName;
+            Options o = new Options();
+            o.KeepCloud = keepCloud;
+            o.KeepTool = keepTool;
+            bool got = IsKeptProc(p, o);
+            if (got == want) { Console.WriteLine("  [PASS] " + name); return 0; }
+            Console.WriteLine("  [FAIL] " + name + " got=" + got + " want=" + want);
+            return 1;
+        }
+
         public static List<PlannedAction> Build(ScanResult s, Options o)
         {
             List<PlannedAction> list = new List<PlannedAction>();
@@ -537,8 +578,7 @@ namespace SgPurify
                 if (!p.Noise) continue;
                 if (p.Path != null && p.Path.StartsWith(s.QuarantineRoot, StringComparison.OrdinalIgnoreCase)) continue;
                 // 用户明确要保留的功能：云输入（SogouCloud）/ 托盘（SGTool）不终止
-                if (o.KeepCloud && string.Equals(p.Name, "SogouCloud", StringComparison.OrdinalIgnoreCase)) continue;
-                if (o.KeepTool && string.Equals(p.Name, "SGTool", StringComparison.OrdinalIgnoreCase)) continue;
+                if (IsKeptProc(p, o)) continue;
                 if (seenProc.Contains(p.Name)) continue;
                 seenProc.Add(p.Name);
                 PlannedAction pa = new PlannedAction();
