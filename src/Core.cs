@@ -371,6 +371,48 @@ namespace SgPurify
             return false;
         }
 
+        // 从任意文本（配置库 db 的原始字节当文本读）里提取搜狗系域名。
+        // v1.4.0：抽成纯函数供 Planner 与 selftest 共用；尾随负向前瞻防前缀伪装 ——
+        // newdrop.sogou.com.evil.cn 这类「看起来像搜狗域」的第三方域不能被误收。
+        public static List<string> ExtractHosts(string raw)
+        {
+            List<string> hosts = new List<string>();
+            if (string.IsNullOrEmpty(raw)) return hosts;
+            System.Text.RegularExpressions.MatchCollection ms = System.Text.RegularExpressions.Regex.Matches(
+                raw, @"https?://([a-zA-Z0-9][a-zA-Z0-9\-\.]*\.(?:sogou\.com|sogou\.cn|gtimg\.com))(?![a-zA-Z0-9\-\.])");
+            for (int i = 0; i < ms.Count; i++)
+            {
+                string h = ms[i].Groups[1].Value.ToLowerInvariant();
+                if (!hosts.Contains(h)) hosts.Add(h);
+            }
+            return hosts;
+        }
+
+        // 域名提取 / 放行闸自测（不碰系统）：好/坏样本对照，判据要有鉴别力。
+        public static int SelfTest()
+        {
+            int fail = 0;
+            fail += StCheck("好样本：newdrop.sogou.com 被发现", ExtractHosts("url=https://newdrop.sogou.com/pkg").Contains("newdrop.sogou.com"));
+            fail += StCheck("好样本：cdn2.gtimg.com 被发现", ExtractHosts("url=https://cdn2.gtimg.com/x").Contains("cdn2.gtimg.com"));
+            fail += StCheck("坏样本：evil.example.com 零命中", ExtractHosts("https://evil.example.com/a").Count == 0);
+            fail += StCheck("坏样本：前缀伪装 newdrop.sogou.com.evil.cn 零命中", ExtractHosts("https://newdrop.sogou.com.evil.cn/a").Count == 0);
+            List<string> mixed = ExtractHosts("https://ime.sogou.com/a https://newdrop.sogou.com/b");
+            int left = 0;
+            for (int i = 0; i < mixed.Count; i++) if (!IsCloudDomain(mixed[i])) left++;
+            fail += StCheck("混合样本过放行闸后只剩 1 个下发域", mixed.Count == 2 && left == 1);
+            fail += StCheck("子域 pro.cdn.ime.sogou.com 不在放行清单", !IsCloudDomain("pro.cdn.ime.sogou.com"));
+            fail += StCheck("本体 ime.sogou.com 在放行清单", IsCloudDomain("ime.sogou.com"));
+            fail += StCheck("空文本零发现", ExtractHosts("").Count == 0);
+            return fail;
+        }
+
+        static int StCheck(string name, bool ok)
+        {
+            if (ok) Log.Ok("[PASS] " + name);
+            else Log.Err("[FAIL] " + name);
+            return ok ? 0 : 1;
+        }
+
         // 生成一条「解除出站阻断」的计划项（--keep-cloud / --keep-broker 的语义：不是不加规则，而是把以前的规则解掉）
         public static void AddFwUnblock(List<PlannedAction> list, string target, string reason)
         {

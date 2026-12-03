@@ -60,14 +60,14 @@ namespace SgPurify
             Log.Init(Path.Combine(_reportDir, "sginput_purify.log"));
 
             if (mode == "") mode = "menu";
-            if (mode != "menu" && mode != "scan" && mode != "plan" && mode != "purify" && mode != "restore" && mode != "verify" && mode != "selftest")
+            if (mode != "menu" && mode != "scan" && mode != "plan" && mode != "purify" && mode != "restore" && mode != "verify" && mode != "selftest" && mode != "watch")
             {
                 Console.WriteLine("未知命令: " + mode);
                 PrintHelp();
                 return 2;
             }
 
-            bool needAdmin = (mode == "purify" || mode == "restore");
+            bool needAdmin = (mode == "purify" || mode == "restore" || mode == "watch");
             if (needAdmin && !Util.IsAdmin())
             {
                 if (!elevated)
@@ -92,6 +92,7 @@ namespace SgPurify
                     case "restore": return DoRestore();
                     case "verify": return DoVerify(o);
                     case "selftest": return DoSelfTest();
+                    case "watch": return Watch.Run(o);
                 }
             }
             catch (Exception ex)
@@ -220,6 +221,7 @@ namespace SgPurify
             Console.WriteLine("  restore   按清单回滚上一次净化（需要管理员）");
             Console.WriteLine("  verify    自检：检查净化是否被搜狗更新推翻");
             Console.WriteLine("  selftest  勾选逻辑自测（不碰系统）");
+            Console.WriteLine("  watch     常驻哨兵：文件事件即时净化 + 每 120 分钟兜底（需要管理员）");
             Console.WriteLine("  (无命令)  交互菜单");
             Console.WriteLine();
             Console.WriteLine("选项:");
@@ -247,6 +249,7 @@ namespace SgPurify
             Banner();
             Log.Step("勾选逻辑自测：");
             int fail = Selector.SelfTest();
+            fail += CloudPolicy.SelfTest();
             if (fail == 0) { Log.Ok("SELFTEST_ALL_OK"); return 0; }
             Log.Err("SELFTEST_FAIL " + fail);
             return 1;
@@ -397,7 +400,7 @@ namespace SgPurify
         }
 
         // ---------------- 执行净化 ----------------
-        static int DoPurify(Options o)
+        public static int DoPurify(Options o)
         {
             Banner();
             ScanResult s = Scanner.Scan(o.RootOverride);

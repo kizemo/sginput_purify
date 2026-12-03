@@ -663,14 +663,42 @@ namespace SgPurify
             }
 
             // --- 9. 回潮暂存区清理（组件被下载回来时的本地落点） ---
+            // v1.4.0：枚举所有用户的 Temp + Windows\Temp。SYSTEM 计划任务/哨兵运行时
+            // 「当前用户」是 SYSTEM，只查自己的 Temp 会漏掉真实用户的暂存区（盲区）。
             if (o.BlockNetwork)
             {
-                string staging = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Temp", Catalog.StagingDirName);
-                if (Directory.Exists(staging))
+                List<string> temps = new List<string>();
+                temps.Add(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Temp"));
+                try
                 {
-                    string[] sf = Directory.GetFiles(staging);
-                    if (sf.Length > 0)
+                    string usersRoot = Path.Combine(Path.GetPathRoot(Environment.SystemDirectory), "Users");
+                    if (Directory.Exists(usersRoot))
                     {
+                        string[] udirs = Directory.GetDirectories(usersRoot);
+                        for (int i = 0; i < udirs.Length; i++)
+                            temps.Add(Path.Combine(udirs[i], "AppData", "Local", "Temp"));
+                    }
+                }
+                catch { }
+                temps.Add(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "Temp"));
+                List<string> seenTemp = new List<string>();
+                for (int i = 0; i < temps.Count; i++)
+                {
+                    bool dup = false;
+                    for (int k = 0; k < seenTemp.Count; k++)
+                        if (string.Equals(seenTemp[k], temps[i], StringComparison.OrdinalIgnoreCase)) { dup = true; break; }
+                    if (dup) continue;
+                    seenTemp.Add(temps[i]);
+                    if (!Directory.Exists(temps[i])) continue;
+                    string[] sdirs;
+                    try { sdirs = Directory.GetDirectories(temps[i], Catalog.StagingDirName + "*"); }
+                    catch { continue; }
+                    for (int j = 0; j < sdirs.Length; j++)
+                    {
+                        string staging = sdirs[j];
+                        string[] sf;
+                        try { sf = Directory.GetFiles(staging); } catch { continue; }
+                        if (sf.Length == 0) continue;
                         PlannedAction pa = new PlannedAction();
                         pa.Kind = "stagingClean";
                         pa.Target = staging;
@@ -696,10 +724,12 @@ namespace SgPurify
                         for (int i = 0; i < dbs.Length; i++)
                         {
                             string raw = ""; try { raw = File.ReadAllText(dbs[i]); } catch { }
-                            System.Text.RegularExpressions.MatchCollection ms = System.Text.RegularExpressions.Regex.Matches(raw, @"https?://([a-zA-Z0-9][a-zA-Z0-9\-\.]*\.(?:sogou\.com|sogou\.cn|gtimg\.com))");
-                            for (int k = 0; k < ms.Count; k++)
+                            // v1.4.0：提取逻辑抽到 CloudPolicy.ExtractHosts（带尾随负向前瞻，
+                            // 防 newdrop.sogou.com.evil.cn 这类前缀伪装），selftest 有坏样本对照。
+                            List<string> found = CloudPolicy.ExtractHosts(raw);
+                            for (int k = 0; k < found.Count; k++)
                             {
-                                string h = ms[k].Groups[1].Value.ToLowerInvariant();
+                                string h = found[k];
                                 // 云服务域名放行：云输入/云词库/账号同步要用它们，绝不能进黑名单
                                 if (CloudPolicy.IsCloudDomain(h)) { Log.Info("跳过云服务域名（放行清单，不阻断）: " + h); continue; }
                                 if (!domains.Contains(h) && domains.Count < 12) domains.Add(h);

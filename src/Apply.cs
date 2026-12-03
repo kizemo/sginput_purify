@@ -647,6 +647,17 @@ namespace SgPurify
             catch (Exception ex) { res.Failed++; res.Errors.Add("写 hosts 失败 " + domain + ": " + ex.Message); }
         }
 
+        // 暂存区来源标签：v1.4.0 多用户枚举后，不同用户的同名暂存目录要分开隔离，防互相覆盖。
+        static string StagingTag(string src)
+        {
+            string[] parts = src.Split('\\');
+            for (int i = 0; i < parts.Length - 1; i++)
+                if (string.Equals(parts[i], "Users", StringComparison.OrdinalIgnoreCase)) return parts[i + 1];
+            if (src.IndexOf("\\Windows\\Temp\\", StringComparison.OrdinalIgnoreCase) >= 0) return "system";
+            if (src.IndexOf("\\systemprofile\\", StringComparison.OrdinalIgnoreCase) >= 0) return "system";
+            return "current";
+        }
+
         // ---------------- 回潮暂存区清理 ----------------
         static void DoStagingClean(ScanResult scan, PlannedAction pa, ActionRecord rec, ApplyResult res)
         {
@@ -654,7 +665,7 @@ namespace SgPurify
             if (!Directory.Exists(src)) { res.Skipped++; Log.Info("回潮暂存区不存在（无需清理）: " + src); return; }
             try
             {
-                string dst = Path.Combine(scan.QuarantineRoot, "staging", Path.GetFileName(src));
+                string dst = Path.Combine(scan.QuarantineRoot, "staging", Path.GetFileName(src) + "-" + StagingTag(src));
                 if (!Directory.Exists(dst)) Directory.CreateDirectory(dst);
                 string[] files = Directory.GetFiles(src);
                 int moved = 0;
