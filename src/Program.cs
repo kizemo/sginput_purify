@@ -47,6 +47,7 @@ namespace SgPurify
                 else if (a == "--except") { i++; if (i >= args.Length) { Console.WriteLine("--except 需要参数（编号列表，如 2,4）"); return 2; } o.Except = args[i]; }
                 else if (a == "--elevated") elevated = true;
                 else if (a == "--help" || a == "-h" || a == "/?") { PrintHelp(); return 0; }
+                else if (a == "--version" || a == "-V") { Console.WriteLine("sginput_purify " + Util.AppVersion()); return 0; }
                 else if (!a.StartsWith("-")) { if (mode == "") mode = a; else pass.Add(a); }
             }
 
@@ -213,7 +214,7 @@ namespace SgPurify
 
         static void PrintHelp()
         {
-            Console.WriteLine("sginput_purify —— 搜狗输入法净化工具");
+            Console.WriteLine("sginput_purify " + Util.AppVersion() + " —— 搜狗输入法净化工具");
             Console.WriteLine();
             Console.WriteLine("用法:");
             Console.WriteLine("  sginput_purify.exe [命令] [选项]");

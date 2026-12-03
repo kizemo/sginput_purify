@@ -66,6 +66,17 @@ namespace SgPurify
     // ------------------------------------------------------------------
     public static class Util
     {
+        // 版本号唯一来源：AssemblyInfo.cs 的 AssemblyVersion（--help/--version/窗口标题共用）。
+        public static string AppVersion()
+        {
+            try
+            {
+                Version v = typeof(Util).Assembly.GetName().Version;
+                return v.Major + "." + v.Minor + "." + v.Build;
+            }
+            catch { return "unknown"; }
+        }
+
         public static bool IsAdmin()
         {
             try

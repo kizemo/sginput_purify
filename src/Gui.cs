@@ -391,7 +391,7 @@ namespace SgPurify
                 _opt.Scope = o.Scope;
             }
 
-            Text = "搜狗输入法净化工具  sginput_purify";
+            Text = "搜狗输入法净化工具  sginput_purify " + Util.AppVersion();
             StartPosition = FormStartPosition.CenterScreen;
             MinimumSize = new Size(980, 660);
             ClientSize = new Size(1080, 760);

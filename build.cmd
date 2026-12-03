@@ -81,7 +81,7 @@ echo.
   /out:"%DIST%\sginput_purify.exe" ^
   /win32manifest:"%~dp0app.manifest" ^
   /reference:"%SWE%" /reference:"%SSP%" /reference:"%SWF%" /reference:"%SDW%" ^
-  "%SRC%\Core.cs" "%SRC%\Scan.cs" "%SRC%\Apply.cs" "%SRC%\Select.cs" "%SRC%\Program.cs" "%SRC%\Watch.cs" "%SRC%\Gui.cs" "%SRC%\Ui.cs"
+  "%SRC%\AssemblyInfo.cs" "%SRC%\Core.cs" "%SRC%\Scan.cs" "%SRC%\Apply.cs" "%SRC%\Select.cs" "%SRC%\Program.cs" "%SRC%\Watch.cs" "%SRC%\Gui.cs" "%SRC%\Ui.cs"
 
 if errorlevel 1 (
   echo.
