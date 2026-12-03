@@ -69,6 +69,7 @@ sginput_purify.exe restore --yes
 | SogouComMgr.exe | 扩展功能管理器。默认勾选；隔离后部分扩展功能不可用，介意的话取消勾选 |
 
 默认保留 HandInput（手写输入）、SGRender（渲染组件）和全部输入核心。SGRender 一旦被隔离，候选窗将无法显示，所以默认不勾选。
+
 ## 可选：掐断联网下发（--block-network）
 
 搜狗的广告是云端下发的，负责下发/拉取的进程是 `SogouCloud.exe`（云服务）和 `SGTool.exe`（皮肤与工具）。加上 `--block-network` 后，`purify` 会给这两个程序各下**一条 Windows 防火墙出站阻断规则**（规则名前缀 `sginput_purify_block_`），把组件回潮后的下发通道一起掐掉。
@@ -82,35 +83,6 @@ sginput_purify.exe purify --profile balanced --yes --block-network
 - 幂等：规则已在位就跳过，重复运行不会在防火墙里堆同名规则。
 - 可撤销：规则名写进处置清单，`restore` 按名删除。
 - 边界：规则按程序绝对路径匹配。搜狗换到新版本号目录（例如 `16.10.0.xxxx` 变了）后，旧路径上的规则不覆盖新路径，重跑一次即可；要按域名或目录通配加宽，请自行在防火墙里设置。
-
-## 一次真机运行记录
-
-2026/12/02，一台 Win11 机器，balanced 档：
-
-- 第一轮 21 项处置计划：19 项当场移入隔离区，2 项（biz_center、game_center，共 55.48 MB）因文件被占用转重启兜底，0 失败。
-- 当天下午搜狗把几个组件重新下载了回来（回潮已实测确认，不是推测）。当晚用修好的新版重跑，又隔离了扩展功能管理器 SogouComMgr.exe，0 失败。隔离区现有 12 个容器、196253033 字节（约 187.16 MB）。
-- 自造夹具测试 60 通过 / 0 失败。夹具是自建目录，不是搜狗真实文件。
-
-诚实边界：重启兜底的实际效果仍未验证——这台机器截至发布还没有重启过，biz_center / game_center 还等一次重启才能搬离；搜狗确实会在自更新时把组件装回来，这一点已实测确认，工具只能隔离、无法禁止它重新下载；安全软件的 HIPS 可能拦截搬移操作（推断，未逐项证实）。
-
-## 从源码构建
-
-Windows 10/11 即可（系统自带 .NET Framework 4.x 的 csc 编译器），不需要 .NET SDK：
-
-```
-build.cmd
-```
-
-产物在 `dist\sginput_purify.exe`。源码在 `src\`（Program / Core / Scan / Apply / Select 五个文件），`app.manifest` 是管理员权限清单。
-
-## 仓库结构
-
-```
-src\      C# 源码
-docs\     方案评估、净化设计、开发交接记录、运行截图
-tools\    夹具测试与诊断脚本
-build.cmd 构建脚本
-```
 
 开发过程与真机取证记录见 `docs\handoff-20261202.md`。
 
