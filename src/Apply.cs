@@ -104,6 +104,8 @@ namespace SgPurify
                         case "runDelete": DoRunDelete(pa, rec, res); break;
                         case "taskDisable": DoTaskDisable(scan, pa, rec, res); break;
                         case "fwBlock": DoFwBlock(pa, rec, res); break;
+                        case "hostsBlock": DoHostsBlock(pa, rec, res); break;
+                        case "stagingClean": DoStagingClean(scan, pa, rec, res); break;
                         default:
                             res.Skipped++;
                             continue;
@@ -612,6 +614,63 @@ namespace SgPurify
             Log.Ok("已添加出站阻断规则: " + ruleName);
         }
 
+        // ---------------- hosts 下发域名阻断 ----------------
+        static string HostsPath()
+        {
+            return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "System32", "drivers", "etc", "hosts");
+        }
+
+        static void DoHostsBlock(PlannedAction pa, ActionRecord rec, ApplyResult res)
+        {
+            string domain = pa.Target;
+            rec.name = domain;
+            string hosts = HostsPath();
+            string content;
+            try { content = File.ReadAllText(hosts); }
+            catch (Exception ex) { res.Failed++; res.Errors.Add("读取 hosts 失败 " + domain + ": " + ex.Message); return; }
+            string marker = "0.0.0.0 " + domain;
+            // 幂等：hosts 里已经有就只记账，不再追加第二行
+            if (content.IndexOf(marker, StringComparison.OrdinalIgnoreCase) >= 0)
+            {
+                res.Done++;
+                Log.Ok("下发域名已在 hosts 屏蔽（不重复添加）: " + domain);
+                return;
+            }
+            try
+            {
+                File.AppendAllText(hosts, Environment.NewLine + marker + " # sginput_purify" + Environment.NewLine, System.Text.Encoding.ASCII);
+                res.Done++;
+                Log.Ok("已在 hosts 屏蔽下发域名: " + domain);
+            }
+            catch (Exception ex) { res.Failed++; res.Errors.Add("写 hosts 失败 " + domain + ": " + ex.Message); }
+        }
+
+        // ---------------- 回潮暂存区清理 ----------------
+        static void DoStagingClean(ScanResult scan, PlannedAction pa, ActionRecord rec, ApplyResult res)
+        {
+            string src = pa.Target;
+            if (!Directory.Exists(src)) { res.Skipped++; Log.Info("回潮暂存区不存在（无需清理）: " + src); return; }
+            try
+            {
+                string dst = Path.Combine(scan.QuarantineRoot, "staging", Path.GetFileName(src));
+                if (!Directory.Exists(dst)) Directory.CreateDirectory(dst);
+                string[] files = Directory.GetFiles(src);
+                int moved = 0;
+                for (int i = 0; i < files.Length; i++)
+                {
+                    string target = Path.Combine(dst, Path.GetFileName(files[i]));
+                    string err;
+                    if (Util.MovePath(files[i], target, out err)) moved++;
+                    else Log.Warn("暂存副本移动失败 " + files[i] + ": " + err);
+                }
+                rec.dst = dst;
+                rec.size = moved;
+                res.Done++;
+                Log.Ok("已清理回潮暂存区: " + src + "（" + moved + " 个副本移入隔离区）");
+            }
+            catch (Exception ex) { res.Failed++; res.Errors.Add("清理回潮暂存区失败 " + src + ": " + ex.Message); }
+        }
+
         static string scan_Quarantine()
         {
             return Path.Combine(Path.GetTempPath(), "sginput_purify");
@@ -764,6 +823,46 @@ namespace SgPurify
                                 Util.Run("netsh.exe", "advfirewall firewall delete rule name=\"" + rec.name + "\"", out outp);
                                 res.Done++;
                                 Log.Ok("已移除防火墙规则: " + rec.name);
+                                break;
+                            }
+                        case "hostsBlock":
+                            {
+                                try
+                                {
+                                    string hosts = HostsPath();
+                                    string[] lines = File.ReadAllLines(hosts);
+                                    List<string> keep = new List<string>();
+                                    for (int li = 0; li < lines.Length; li++)
+                                    {
+                                        if (lines[li].IndexOf(rec.name, StringComparison.OrdinalIgnoreCase) >= 0
+                                            && lines[li].IndexOf("sginput_purify", StringComparison.OrdinalIgnoreCase) >= 0) continue;
+                                        keep.Add(lines[li]);
+                                    }
+                                    File.WriteAllLines(hosts, keep.ToArray(), System.Text.Encoding.ASCII);
+                                    res.Done++;
+                                    Log.Ok("已移除 hosts 屏蔽: " + rec.name);
+                                }
+                                catch (Exception ex) { res.Failed++; res.Errors.Add("还原 hosts 失败 " + rec.name + ": " + ex.Message); }
+                                break;
+                            }
+                        case "stagingClean":
+                            {
+                                if (!string.IsNullOrEmpty(rec.dst) && Directory.Exists(rec.dst))
+                                {
+                                    try
+                                    {
+                                        if (!Directory.Exists(rec.src)) Directory.CreateDirectory(rec.src);
+                                        string[] files = Directory.GetFiles(rec.dst);
+                                        for (int li = 0; li < files.Length; li++)
+                                        {
+                                            string err;
+                                            Util.MovePath(files[li], Path.Combine(rec.src, Path.GetFileName(files[li])), out err);
+                                        }
+                                        res.Done++;
+                                        Log.Ok("已还原回潮暂存副本: " + rec.src);
+                                    }
+                                    catch (Exception ex) { res.Failed++; res.Errors.Add("还原暂存副本失败 " + rec.src + ": " + ex.Message); }
+                                }
                                 break;
                             }
                         case "killProc":

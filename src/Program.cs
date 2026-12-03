@@ -41,6 +41,7 @@ namespace SgPurify
                 else if (a == "--keep-handinput") o.KeepHandInput = true;
                 else if (a == "--purge-optional") o.PurgeOptional = true;
                 else if (a == "--block-network") o.BlockNetwork = true;
+                else if (a == "--keep-broker") o.KeepBroker = true;
                 else if (a == "--only") { i++; if (i >= args.Length) { Console.WriteLine("--only 需要参数（编号列表，如 1,3-5）"); return 2; } o.Only = args[i]; }
                 else if (a == "--except") { i++; if (i >= args.Length) { Console.WriteLine("--except 需要参数（编号列表，如 2,4）"); return 2; } o.Except = args[i]; }
                 else if (a == "--elevated") elevated = true;
@@ -141,6 +142,7 @@ namespace SgPurify
             if (o.KeepHandInput) a.Add("--keep-handinput");
             if (o.PurgeOptional) a.Add("--purge-optional");
             if (o.BlockNetwork) a.Add("--block-network");
+            if (o.KeepBroker) a.Add("--keep-broker");
             if (!string.IsNullOrEmpty(o.Only)) { a.Add("--only"); a.Add(o.Only); }
             if (!string.IsNullOrEmpty(o.Except)) { a.Add("--except"); a.Add(o.Except); }
             if (addElevated) a.Add("--elevated");
@@ -227,6 +229,7 @@ namespace SgPurify
             Console.WriteLine("  --keep-tool        保留 SGTool.exe（属性面板/状态栏）");
             Console.WriteLine("  --keep-renderer    保留 SGRender CEF 渲染器");
             Console.WriteLine("  --keep-handinput   保留手写输入组件");
+            Console.WriteLine("  --keep-broker      保留输入法核心 SogouImeBroker 的出站（默认随 --block-network 一起阻断）");
             Console.WriteLine("  --block-network    额外添加出站阻断防火墙规则");
             Console.WriteLine("  --only <编号列表>   只清理指定编号的项目（如 1,3-5），编号见 plan 输出的序号");
             Console.WriteLine("  --except <编号列表> 跳过指定编号的项目（如 2,4），与 --only 互斥");

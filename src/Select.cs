@@ -331,6 +331,8 @@ namespace SgPurify
             if (kind == "runDelete") return "-- 删除自启项 --";
             if (kind == "taskDisable") return "-- 禁用计划任务 --";
             if (kind == "fwBlock") return "-- 防火墙出站阻断 --";
+            if (kind == "hostsBlock") return "-- 屏蔽下发域名（hosts）--";
+            if (kind == "stagingClean") return "-- 清理回潮暂存区 --";
             return "-- " + kind + " --";
         }
 

@@ -296,6 +296,39 @@ namespace SgPurify
             "HKCU\\Software\\SogouInput\\General\\EnableRightClickMenu",
             "HKCU\\Software\\SogouInput\\SearchEngine\\ShowContextMenu"
         };
+
+        // ---- 组件「下发 / 自愈」代理：搜狗用它们把被隔离的组件重新下载回来 ----
+        // 证据：2026-12-03 00:00-00:01 回潮时，系统里没有任何新进程启动（Prefetch 全表），
+        //      说明下载者是常驻进程；这些是常驻/调度角色，且二进制里写着 "sgrepairbackup"。
+        public static string[] DeliveryAgentExes = new string[]
+        {
+            "SGDownload.exe",       // 组件下载器本体
+            "SGBizLauncher.exe",    // 业务与定时任务执行者（远程投递 hourtask 的落地体）
+            "userNetSchedule.exe",  // 网络调度
+            "SogouToolkits.exe",    // 工具箱
+            "sgfeedbackhelper.exe"  // 反馈回传
+        };
+
+        // ---- 下发域名（hosts 阻断）：与「按程序阻断」互补，拦域名=不论谁去下载都下不到 ----
+        // download./dl.pinyin.sogou.com 来自 SGDownload.exe / SGTool.exe 二进制字面量；
+        // ime.gtimg.com 来自 C:\ProgramData\SogouInput\SGBizConfig\*.db（远程投递配置）。
+        public static string[] DeliveryDomains = new string[]
+        {
+            "download.pinyin.sogou.com",
+            "dl.pinyin.sogou.com",
+            "ime.gtimg.com"
+        };
+
+        // ---- 输入法核心（常驻自愈调度者）：文件不能删（删了输入法就没了），只能断它的出站 ----
+        public static string[] BrokerDirCandidates = new string[]
+        {
+            "SysWOW64\\IME\\SogouPY",
+            "IME\\SogouPY"
+        };
+        public static string BrokerExeName = "SogouImeBroker.exe";
+
+        // ---- 回潮暂存区：搜狗把组件下载回来时先落到这里，再装回原位 ----
+        public static string StagingDirName = "sgrepairbackup";
     }
 
     // ------------------------------------------------------------------

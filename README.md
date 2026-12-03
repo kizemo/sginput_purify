@@ -2,7 +2,7 @@
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
-把搜狗输入法带进来的广告和推广组件移进隔离区，留下输入法本身。Windows 单文件控制台工具，66 KB，无需安装，不修改搜狗程序文件的内容。
+把搜狗输入法带进来的广告和推广组件移进隔离区，留下输入法本身。Windows 单文件控制台工具，72 KB，无需安装，不修改搜狗程序文件的内容。
 
 > 本项目不破解搜狗输入法。它只在你自己的电脑上，把你已安装的文件挪个位置，随时可以挪回来。详见[法律免责声明](#法律免责声明)。
 
@@ -20,18 +20,18 @@
 - 先演后动：`--dry-run` 预览处置计划，确认后再执行。
 - 重启兜底：被占用的目录登记 MoveFileEx 重启搬离，重启后用 `verify` 复查。
 - 不碰输入核心：输入法主程序、词库、输入引擎在任何档位下都不处置。
-- 单文件 66 KB：一个 exe，靠 Windows 自带的 .NET Framework 4.x 运行，不用另装运行时。内嵌管理员清单，双击自动请求提权（UAC）。
+- 单文件 72 KB：一个 exe，靠 Windows 自带的 .NET Framework 4.x 运行，不用另装运行时。内嵌管理员清单，双击自动请求提权（UAC）。
 - 开源可审计：C# 源码全部在仓库里，`build.cmd` 用系统自带的 csc 就能编译。
-- 可选断网：`--block-network` 给云端下发进程加 Windows 防火墙出站阻断规则，`restore` 一并撤销；重复运行不会叠加同名规则。
+- 可选断网：`--block-network` 从三个方向掐断搜狗的下发与回潮通道——按程序下防火墙规则、按域名写 hosts、清理回潮暂存区；三类动作都写进处置清单，`restore` 可撤销。
 
 ## 下载与使用
 
 从 [Releases](https://github.com/kizemo/sginput_purify/releases) 下载 `sginput_purify.exe`。
 
-1. 双击运行，确认 UAC 提权。
+1. 双击运行，确认 UAC 提权。（如果你的系统把 UAC 整个关了——即 `HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System` 里的 `EnableLUA=0`——就不会弹窗，但此时进程本来就持有完整管理员权限，净化照常完成。）
 2. 进入交互菜单：先扫描（scan）查看可清理项，再净化（purify）逐项勾选执行。默认勾选 balanced 档。
 3. 被占用的目录会登记为重启后搬离。重启一次，用验证（verify）复查结果。
-4. 想恢复：菜单里的恢复（restore），或命令行 `sginput_purify.exe restore`。
+4. 想恢复：菜单里的恢复（restore），或命令行 `sginput_purify.exe restore --yes`。
 
 处置清单固定写在 `C:\ProgramData\SogouInputPurify\purify-manifest.json`（机器级唯一台账，换个目录运行 exe 也不会分叉）；要指定别的清单文件用 `--manifest`。
 
@@ -44,7 +44,7 @@ sginput_purify.exe verify
 sginput_purify.exe restore --yes
 ```
 
-其它选项：`--scope full|file|reg`、`--only 1,3-5`、`--except 2,4`、`--keep-cloud`、`--block-network`、`--root <安装目录>`、`--manifest <清单路径>`、`--report <报告路径>`。完整说明见 `--help`。
+其它选项：`--scope full|file|reg`、`--only 1,3-5`、`--except 2,4`、`--keep-cloud`、`--block-network`、`--keep-broker`、`--root <安装目录>`、`--manifest <清单路径>`、`--report <报告路径>`。完整说明见 `--help`。
 
 ## 运行截图
 
@@ -70,19 +70,25 @@ sginput_purify.exe restore --yes
 
 默认保留 HandInput（手写输入）、SGRender（渲染组件）和全部输入核心。SGRender 一旦被隔离，候选窗将无法显示，所以默认不勾选。
 
-## 可选：掐断联网下发（--block-network）
+## 可选：掐断联网下发与回潮（--block-network）
 
-搜狗的广告是云端下发的，负责下发/拉取的进程是 `SogouCloud.exe`（云服务）和 `SGTool.exe`（皮肤与工具）。加上 `--block-network` 后，`purify` 会给这两个程序各下**一条 Windows 防火墙出站阻断规则**（规则名前缀 `sginput_purify_block_`），把组件回潮后的下发通道一起掐掉。
+搜狗的组件是云端下发的，而且被净化掉的组件会被它**自己下载回来**——先落到 `%TEMP%\sgrepairbackup`，再装回原路径。只靠防火墙拦「被下载程序自己的联网」是拦不住的，因为真正在下载的是另一个常驻进程。
+
+加上 `--block-network` 后，`purify` 会同时做三件事：
+
+1. **按程序拦**：给下发/拉取进程下 Windows 防火墙出站阻断规则（规则名前缀 `sginput_purify_block_`）——`SogouCloud.exe`、`SGTool.exe`、`SGDownload.exe`、`SGBizLauncher.exe`、`userNetSchedule.exe`、`SogouToolkits.exe`、`sgfeedbackhelper.exe`，外加输入法核心 `SogouImeBroker.exe`（它 7×24 常驻，是回潮链上的关键一环）。
+2. **按域名拦**：往系统 hosts 写 `0.0.0.0 <域名>`（每行带 `# sginput_purify` 标记）——内置 `download.pinyin.sogou.com`、`dl.pinyin.sogou.com`、`ime.gtimg.com`，并在运行时从搜狗自己的下发配置库里自动发现更多域名。
+3. **清暂存区**：把 `%TEMP%\sgrepairbackup` 里已经下载好的组件副本移进隔离区 `Components.purified\staging\sgrepairbackup`，不给它装回原位的机会。
 
 ```
 sginput_purify.exe purify --profile balanced --yes --block-network
 ```
 
-- 组件已被搬进隔离区、文件当前不在原位时，规则照样创建：哪天搜狗自更新把它下载回原路径，当天就被拦住。
+- 幂等：防火墙规则、hosts 行、暂存区清理重复运行都不会叠加。
+- 可撤销：三类动作都写进处置清单，`restore` 按清单删除防火墙规则、删掉 hosts 行、把暂存副本搬回原位。
 - `--keep-cloud` / `--keep-tool` 保留哪个组件，就不给它下规则，不会出现「说保留却又断网」。
-- 幂等：规则已在位就跳过，重复运行不会在防火墙里堆同名规则。
-- 可撤销：规则名写进处置清单，`restore` 按名删除。
-- 边界：规则按程序绝对路径匹配。搜狗换到新版本号目录（例如 `16.10.0.xxxx` 变了）后，旧路径上的规则不覆盖新路径，重跑一次即可；要按域名或目录通配加宽，请自行在防火墙里设置。
+- `--keep-broker` 保留输入法核心 `SogouImeBroker.exe` 的联网（代价是云输入、云词库、账号同步失效；本地输入不受影响）。
+- 边界：防火墙规则按程序绝对路径匹配，搜狗换到新版本号目录后旧规则不覆盖新路径，重跑一次即可。hosts 只覆盖已知域名，搜狗启用新域名下发时同样要重跑一次 `purify --block-network` 重新发现。本工具不改搜狗自己的下发开关（那要改它的数据库），所以这里是等效封堵，不是关开关。
 
 开发过程与真机取证记录见 `docs\handoff-20261202.md`。
 

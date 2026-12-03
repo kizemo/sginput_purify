@@ -408,6 +408,7 @@ namespace SgPurify
         public bool KeepRenderer = false;
         public bool KeepHandInput = false;
         public bool BlockNetwork = false;
+        public bool KeepBroker = false;
         public string RootOverride = "";
         public bool PurgeOptional = false;
         public string Only = "";      // 只执行这些编号（1 基，见 plan 输出序号）
@@ -560,12 +561,20 @@ namespace SgPurify
             }
 
             // --- 8. 网络阻断（可选） ---
+            // 只拦「被下载者自己的出站」拦不住回潮：2026-12-03 实测，出站规则在位 1 分钟后
+            // SogouCloud.exe / SGTool.exe 照样被下载回原位（§22.4）。真正的通道是「别人把它下载回来」，
+            // 所以这里把下发/自愈代理一并纳入阻断。
             if (o.BlockNetwork && appDir != "")
             {
                 string[] blocked = new string[]
                 {
-                    Path.Combine(appDir, "SogouCloud.exe"),
-                    Path.Combine(appDir, "SGTool.exe")
+                    Path.Combine(appDir, "SogouCloud.exe"),                                  // 0 云输入常驻
+                    Path.Combine(appDir, "SGTool.exe"),                                      // 1 托盘工具（内含 sgrepairbackup 修复暂存逻辑）
+                    Path.Combine(appDir, "SGDownload.exe"),                                  // 2 组件下载器本体
+                    Path.Combine(appDir, "SGBizLauncher.exe"),                               // 3 业务/定时任务执行者
+                    Path.Combine(appDir, "userNetSchedule.exe"),                             // 4 网络调度
+                    Path.Combine(appDir, "SogouToolkits.exe"),                               // 5 工具箱
+                    Path.Combine(appDir, "sgfeedbackhelper.exe")                             // 6 反馈回传
                 };
                 for (int i = 0; i < blocked.Length; i++)
                 {
@@ -581,7 +590,94 @@ namespace SgPurify
                     pa.Detail = present
                         ? "出站阻断 " + blocked[i]
                         : "预防性出站阻断（当前不在位，组件回潮即拦） " + blocked[i];
-                    pa.Reason = "彻底掐断该进程的所有出站连接（上报/推送），不影响本机输入";
+                    pa.Reason = i <= 1
+                        ? "彻底掐断该进程的所有出站连接（上报/推送），不影响本机输入"
+                        : "组件下发/自愈代理：搜狗靠它把被隔离的组件重新下载回来；只断它的出站，组件就回不来了";
+                    list.Add(pa);
+                }
+
+                // 输入法核心 SogouImeBroker：删不得（删了输入法就没了），只能断它的出站。
+                // 回潮那晚 00:00 落盘时全系统没有任何新进程启动，唯一 7×24 在跑的就是它。
+                string brokerExe = "";
+                for (int i = 0; i < s.Processes.Count; i++)
+                {
+                    if (!string.Equals(s.Processes[i].Name, "SogouImeBroker", StringComparison.OrdinalIgnoreCase)) continue;
+                    if (!string.IsNullOrEmpty(s.Processes[i].Path) && s.Processes[i].Path.EndsWith(".exe", StringComparison.OrdinalIgnoreCase))
+                    { brokerExe = s.Processes[i].Path; break; }
+                }
+                if (brokerExe == "")
+                {
+                    string win = Environment.GetFolderPath(Environment.SpecialFolder.Windows);
+                    for (int i = 0; i < Catalog.BrokerDirCandidates.Length; i++)
+                    {
+                        string c = Path.Combine(win, Catalog.BrokerDirCandidates[i], Catalog.BrokerExeName);
+                        if (File.Exists(c)) { brokerExe = c; break; }
+                    }
+                }
+                if (brokerExe != "" && !o.KeepBroker)
+                {
+                    PlannedAction pa = new PlannedAction();
+                    pa.Kind = "fwBlock";
+                    pa.Target = brokerExe;
+                    pa.Detail = "出站阻断 " + brokerExe + "（输入法核心 / 常驻自愈调度者）";
+                    pa.Reason = "它是唯一 7×24 常驻的搜狗进程：回潮那晚没有任何新进程启动，唯一在跑的就是它；断它出站才能挡住组件被下载回来（代价：云输入/云词库失效，本机输入不受影响；--keep-broker 可豁免）";
+                    pa.Warning = true;
+                    pa.Cost = "云输入 / 云词库 / 账号同步失效（本地输入不受影响）";
+                    list.Add(pa);
+                }
+            }
+
+            // --- 9. 回潮暂存区清理（组件被下载回来时的本地落点） ---
+            if (o.BlockNetwork)
+            {
+                string staging = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Temp", Catalog.StagingDirName);
+                if (Directory.Exists(staging))
+                {
+                    string[] sf = Directory.GetFiles(staging);
+                    if (sf.Length > 0)
+                    {
+                        PlannedAction pa = new PlannedAction();
+                        pa.Kind = "stagingClean";
+                        pa.Target = staging;
+                        pa.Detail = "清理回潮暂存区 " + staging + "（" + sf.Length + " 个已下载的组件副本）";
+                        pa.Reason = "搜狗把组件下载回来时先落到 %TEMP%\\" + Catalog.StagingDirName + " 再装回原位；这里存着 SogouCloud.exe / SGTool.exe 的完整副本，是回潮的本地弹药库";
+                        list.Add(pa);
+                    }
+                }
+            }
+
+            // --- 10. 下发域名阻断（hosts） ---
+            if (o.BlockNetwork)
+            {
+                List<string> domains = new List<string>();
+                for (int i = 0; i < Catalog.DeliveryDomains.Length; i++) domains.Add(Catalog.DeliveryDomains[i]);
+                // 再从远程投递配置库里发现额外的下发域名（纯文件读取，不需要 SQLite 驱动）
+                try
+                {
+                    string cfgDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "SogouInput", "SGBizConfig");
+                    if (Directory.Exists(cfgDir))
+                    {
+                        string[] dbs = Directory.GetFiles(cfgDir, "*.db");
+                        for (int i = 0; i < dbs.Length; i++)
+                        {
+                            string raw = ""; try { raw = File.ReadAllText(dbs[i]); } catch { }
+                            System.Text.RegularExpressions.MatchCollection ms = System.Text.RegularExpressions.Regex.Matches(raw, @"https?://([a-zA-Z0-9][a-zA-Z0-9\-\.]*\.(?:sogou\.com|sogou\.cn|gtimg\.com))");
+                            for (int k = 0; k < ms.Count; k++)
+                            {
+                                string h = ms[k].Groups[1].Value.ToLowerInvariant();
+                                if (!domains.Contains(h) && domains.Count < 12) domains.Add(h);
+                            }
+                        }
+                    }
+                }
+                catch { }
+                for (int i = 0; i < domains.Count; i++)
+                {
+                    PlannedAction pa = new PlannedAction();
+                    pa.Kind = "hostsBlock";
+                    pa.Target = domains[i];
+                    pa.Detail = "屏蔽下发域名 " + domains[i] + "（hosts → 0.0.0.0）";
+                    pa.Reason = "组件下发走这些域名；拦域名等于「不论谁去下载都下不到」，与按程序拦防火墙是两层互补";
                     list.Add(pa);
                 }
             }
