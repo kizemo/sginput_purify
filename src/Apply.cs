@@ -106,6 +106,8 @@ namespace SgPurify
                         case "fwBlock": DoFwBlock(pa, rec, res); break;
                         case "hostsBlock": DoHostsBlock(pa, rec, res); break;
                         case "stagingClean": DoStagingClean(scan, pa, rec, res); break;
+                        case "fwUnblock": DoFwUnblock(pa, rec, res, m); break;
+                        case "unquarantineFile": DoUnquarantineFile(scan, pa, rec, res, m); break;
                         default:
                             res.Skipped++;
                             continue;
@@ -671,6 +673,109 @@ namespace SgPurify
             catch (Exception ex) { res.Failed++; res.Errors.Add("清理回潮暂存区失败 " + src + ": " + ex.Message); }
         }
 
+        // ---------------- 解除出站阻断（放行云功能） ----------------
+        static void DoFwUnblock(PlannedAction pa, ActionRecord rec, ApplyResult res, Manifest m)
+        {
+            string ruleName = "sginput_purify_block_" + Path.GetFileNameWithoutExtension(pa.Target);
+            string outp;
+            // 先确认规则在不在：不在就跳过（幂等，反复跑不报错）
+            string probe;
+            Util.Run("netsh.exe", "advfirewall firewall show rule name=\"" + ruleName + "\"", out probe);
+            if (probe == null || probe.IndexOf(ruleName, StringComparison.OrdinalIgnoreCase) < 0)
+            {
+                res.Skipped++;
+                Log.Info("出站阻断规则不在位（无需解除）: " + ruleName);
+                return;
+            }
+            Util.Run("netsh.exe", "advfirewall firewall delete rule name=\"" + ruleName + "\"", out outp);
+            rec.name = ruleName;
+            // 台账：把原来的 fwBlock 记录换成 fwUnblock —— 否则回滚时两条互相抵消（先加后删，净效果=没封）
+            SupersedeFwBlock(m, Path.GetFileNameWithoutExtension(pa.Target));
+            res.Done++;
+            Log.Ok("已解除出站阻断规则: " + ruleName + "（放行 " + pa.Target + " 的出站）");
+        }
+
+        // 作废台账里同名的 fwBlock 记录（已换成 fwUnblock）
+        static void SupersedeFwBlock(Manifest m, string exeNameNoExt)
+        {
+            for (int i = m.actions.Count - 1; i >= 0; i--)
+            {
+                ActionRecord ar = m.actions[i];
+                if (ar.type != "fwBlock") continue;
+                string n = "";
+                try { n = Path.GetFileNameWithoutExtension(ar.src == null ? "" : ar.src); } catch { }
+                if (string.Equals(n, exeNameNoExt, StringComparison.OrdinalIgnoreCase)) m.actions.RemoveAt(i);
+            }
+        }
+
+        // ---------------- 把已隔离的文件放回原位（放行云功能） ----------------
+        static void DoUnquarantineFile(ScanResult scan, PlannedAction pa, ActionRecord rec, ApplyResult res, Manifest m)
+        {
+            string src = pa.Target;
+            if (File.Exists(src)) { res.Skipped++; Log.Info("文件已在原位（无需放回）: " + src); return; }
+            // 用和扫描阶段完全相同的解析器找隔离副本：两边口径不一致会出现
+            // 「计划里写着放回、执行时却找不到副本」的假放回（实测 SogouCloud.exe 就是这样没放回来的）。
+            string dst = CloudPolicy.FindQuarantined(m, scan.QuarantineRoot, src);
+            if (dst == "")
+            {
+                res.Skipped++;
+                Log.Warn("找不到对应的隔离副本（保持隔离）: " + src);
+                return;
+            }
+            string err;
+            if (!Util.MovePath(dst, src, out err))
+            {
+                res.Failed++;
+                res.Errors.Add("放回原位失败 " + src + ": " + err);
+                Log.Err("放回原位失败: " + src + " : " + err);
+                return;
+            }
+            rec.dst = dst;
+            rec.size = Util.FileSize(src);
+            // 台账：作废原来的 quarantineFile 记录（文件已经不在隔离区了），
+            // 换成 unquarantineFile —— 回滚时把它搬回隔离区即可复原成"全封 + 全隔离"。
+            SupersedeQuarantine(m, src);
+            res.Done++;
+            Log.Ok("已放回原位: " + src + "  <-  " + dst);
+        }
+
+        // 作废台账里对应的隔离记录
+        static void SupersedeQuarantine(Manifest m, string originalPath)
+        {
+            for (int i = m.actions.Count - 1; i >= 0; i--)
+            {
+                ActionRecord ar = m.actions[i];
+                if (ar.type != "quarantineFile" && ar.type != "quarantineDirContent") continue;
+                if (!string.Equals(ar.src == null ? "" : ar.src, originalPath, StringComparison.OrdinalIgnoreCase)) continue;
+                m.actions.RemoveAt(i);
+            }
+        }
+
+        // 回滚搬文件前，先结束占用该文件的进程（Windows 锁住正在运行的 exe，改名必然失败）
+        static bool KillHoldersOfFile(string path)
+        {
+            int killed = 0;
+            try
+            {
+                Process[] ps = Process.GetProcesses();
+                for (int i = 0; i < ps.Length; i++)
+                {
+                    try
+                    {
+                        string fn = "";
+                        try { fn = ps[i].MainModule.FileName; } catch { }
+                        if (!string.Equals(fn, path, StringComparison.OrdinalIgnoreCase)) continue;
+                        ps[i].Kill();
+                        killed++;
+                    }
+                    catch { }
+                    try { ps[i].Dispose(); } catch { }
+                }
+            }
+            catch { }
+            return killed > 0;
+        }
+
         static string scan_Quarantine()
         {
             return Path.Combine(Path.GetTempPath(), "sginput_purify");
@@ -713,6 +818,9 @@ namespace SgPurify
                                     Log.Warn("跳过（隔离文件已不在）: " + rec.src);
                                     break;
                                 }
+                                // 回滚搬文件前必须先结束占用它的进程：exe 正在运行时改名必然失败
+                                // （例：放回原位的 SogouCloud.exe 还在跑，restore 就搬不回去）
+                                if (KillHoldersOfFile(rec.src)) Log.Info("已结束占用该文件的进程: " + rec.src);
                                 string err;
                                 if (Util.MovePath(rec.dst, rec.src, out err))
                                 {
@@ -863,6 +971,28 @@ namespace SgPurify
                                     }
                                     catch (Exception ex) { res.Failed++; res.Errors.Add("还原暂存副本失败 " + rec.src + ": " + ex.Message); }
                                 }
+                                break;
+                            }
+                        case "fwUnblock":
+                            {
+                                string outp;
+                                int rc = Util.Run("netsh.exe",
+                                    "advfirewall firewall add rule name=\"" + rec.name + "\" dir=out program=\"" + rec.src + "\" action=block enable=yes",
+                                    out outp);
+                                if (rc != 0) { res.Failed++; res.Errors.Add("恢复出站阻断失败 " + rec.src + ": " + outp.Trim()); }
+                                else { res.Done++; Log.Ok("已恢复出站阻断规则: " + rec.name); }
+                                break;
+                            }
+                        case "unquarantineFile":
+                            {
+                                if (string.IsNullOrEmpty(rec.dst)) { res.Skipped++; break; }
+                                if (File.Exists(rec.dst)) { res.Skipped++; Log.Warn("跳过（隔离区已有同名文件）: " + rec.dst); break; }
+                                // 原位那个 exe 可能正在跑（云输入进程），先结束它再搬回隔离区
+                                if (KillHoldersOfFile(rec.src)) Log.Info("已结束占用该文件的进程: " + rec.src);
+                                string err;
+                                if (Util.MovePath(rec.src, rec.dst, out err))
+                                { res.Done++; Log.Ok("已重新隔离: " + rec.src + "  ->  " + rec.dst); }
+                                else { res.Failed++; res.Errors.Add("重新隔离失败 " + rec.src + ": " + err); }
                                 break;
                             }
                         case "killProc":

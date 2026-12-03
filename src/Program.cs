@@ -53,6 +53,7 @@ namespace SgPurify
 
             if (_manifestPath == "")
                 _manifestPath = ResolveDefaultManifest();
+            o.ManifestPath = _manifestPath;
             if (_reportDir == "")
                 _reportDir = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "reports");
             try { if (!Directory.Exists(_reportDir)) Directory.CreateDirectory(_reportDir); } catch { }
@@ -225,11 +226,11 @@ namespace SgPurify
             Console.WriteLine("  --profile <light|balanced|aggressive>  净化档位，默认 balanced");
             Console.WriteLine("  --scope <full|file|reg>  full=全部动作；file=只隔离文件；reg=只改注册表（演练/夹具用）");
             Console.WriteLine("  --purge-optional   额外隔离可选组件（手写输入/CEF 渲染器）");
-            Console.WriteLine("  --keep-cloud       保留云输入 SogouCloud.exe");
+            Console.WriteLine("  --keep-cloud       保留并【恢复】云输入 SogouCloud.exe：解除它的出站阻断 + 把已隔离的放回原位");
             Console.WriteLine("  --keep-tool        保留 SGTool.exe（属性面板/状态栏）");
             Console.WriteLine("  --keep-renderer    保留 SGRender CEF 渲染器");
             Console.WriteLine("  --keep-handinput   保留手写输入组件");
-            Console.WriteLine("  --keep-broker      保留输入法核心 SogouImeBroker 的出站（默认随 --block-network 一起阻断）");
+            Console.WriteLine("  --keep-broker      解除输入法核心 SogouImeBroker 的出站阻断（默认随 --block-network 一起阻断）");
             Console.WriteLine("  --block-network    额外添加出站阻断防火墙规则");
             Console.WriteLine("  --only <编号列表>   只清理指定编号的项目（如 1,3-5），编号见 plan 输出的序号");
             Console.WriteLine("  --except <编号列表> 跳过指定编号的项目（如 2,4），与 --only 互斥");
@@ -573,6 +574,11 @@ namespace SgPurify
             {
                 ProcInfo p = s.Processes[i];
                 if (!p.Noise) continue;
+                // 用户明确要保留的功能（云输入等）不算回潮
+                if (o.KeepCloud && string.Equals(p.Name, "SogouCloud", StringComparison.OrdinalIgnoreCase))
+                { Console.WriteLine("      [按需保留] " + p.Name + " PID=" + p.Pid + "（--keep-cloud：云输入/云词库/账号同步）"); continue; }
+                if (o.KeepTool && string.Equals(p.Name, "SGTool", StringComparison.OrdinalIgnoreCase))
+                { Console.WriteLine("      [按需保留] " + p.Name + " PID=" + p.Pid + "（--keep-tool）"); continue; }
                 alive++;
                 problems++;
                 Console.WriteLine("      [仍在运行] " + p.Name + " PID=" + p.Pid + "  " + p.Path);
@@ -610,6 +616,44 @@ namespace SgPurify
                 if (val == "0") Console.WriteLine("      [正常] " + valName + " = 0");
                 else { problems++; Console.WriteLine("      [异常] " + valName + " = " + (val == "" ? "<无>" : val)); }
             }
+
+            Console.WriteLine("  [5] 云功能放行状态（域名分流是否正确）");
+            string hostsFile = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "System32", "drivers", "etc", "hosts");
+            bool hostsReadable = false;
+            try
+            {
+                if (File.Exists(hostsFile))
+                {
+                    hostsReadable = true;
+                    string[] hl = File.ReadAllLines(hostsFile);
+                    int blockedCloud = 0;
+                    for (int i = 0; i < hl.Length; i++)
+                    {
+                        if (hl[i].IndexOf("sginput_purify", StringComparison.OrdinalIgnoreCase) < 0) continue;
+                        // 必须精确取主机名（第二个字段），不能用子串匹配：
+                        // pro.cdn.ime.sogou.com 是「下发用的 url_mapping 表」，名字里含 "ime.sogou.com"，
+                        // 子串匹配会把它误判成「云服务域名被屏蔽」（v1.3.1 首跑时确实误报了一次）。
+                        string[] parts = hl[i].Split(new char[] { ' ', '\t' }, StringSplitOptions.RemoveEmptyEntries);
+                        if (parts.Length < 2) continue;
+                        string host = parts[1].ToLowerInvariant();
+                        for (int k = 0; k < Catalog.CloudDomains.Length; k++)
+                        {
+                            if (!string.Equals(host, Catalog.CloudDomains[k].ToLowerInvariant(), StringComparison.Ordinal)) continue;
+                            blockedCloud++;
+                            problems++;
+                            Console.WriteLine("      [异常] 云服务域名被本工具屏蔽: " + Catalog.CloudDomains[k] + "（云输入/云词库会失效，删掉 hosts 里那一行即可）");
+                        }
+                    }
+                    if (blockedCloud == 0) Console.WriteLine("      [正常] hosts 未屏蔽任何云服务域名");
+                }
+            }
+            catch { }
+            if (!hostsReadable) Console.WriteLine("      [跳过] 读不到 hosts 文件");
+            string appDirV = Planner.FindAppDir(s.Root);
+            string cloudExe = appDirV == "" ? "" : Path.Combine(appDirV, "SogouCloud.exe");
+            if (cloudExe != "" && File.Exists(cloudExe)) Console.WriteLine("      [在位] 云输入进程 SogouCloud.exe 已在原位");
+            else if (o.KeepCloud) { problems++; Console.WriteLine("      [缺失] --keep-cloud 要求 SogouCloud.exe 在原位，但它不在（跑一次 purify --keep-cloud 放回）"); }
+            else Console.WriteLine("      [已隔离] 云输入进程 SogouCloud.exe 已隔离（--keep-cloud 可放回并放行）");
 
             Console.WriteLine();
             if (pendingCount > 0) Console.WriteLine("      [待重启] " + pendingCount + " 项已排队，开机后自动搬离，重启一次即完成");

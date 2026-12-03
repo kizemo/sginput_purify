@@ -333,6 +333,8 @@ namespace SgPurify
             if (kind == "fwBlock") return "-- 防火墙出站阻断 --";
             if (kind == "hostsBlock") return "-- 屏蔽下发域名（hosts）--";
             if (kind == "stagingClean") return "-- 清理回潮暂存区 --";
+            if (kind == "fwUnblock") return "-- 解除防火墙出站阻断（放行云功能）--";
+            if (kind == "unquarantineFile") return "-- 把已隔离的文件放回原位（放行云功能）--";
             return "-- " + kind + " --";
         }
 

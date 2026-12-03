@@ -2,7 +2,7 @@
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
-把搜狗输入法带进来的广告和推广组件移进隔离区，留下输入法本身。Windows 单文件控制台工具，72 KB，无需安装，不修改搜狗程序文件的内容。
+把搜狗输入法带进来的广告和推广组件移进隔离区，留下输入法本身。Windows 单文件控制台工具，78 KB，无需安装，不修改搜狗程序文件的内容。
 
 > 本项目不破解搜狗输入法。它只在你自己的电脑上，把你已安装的文件挪个位置，随时可以挪回来。详见[法律免责声明](#法律免责声明)。
 
@@ -20,9 +20,10 @@
 - 先演后动：`--dry-run` 预览处置计划，确认后再执行。
 - 重启兜底：被占用的目录登记 MoveFileEx 重启搬离，重启后用 `verify` 复查。
 - 不碰输入核心：输入法主程序、词库、输入引擎在任何档位下都不处置。
-- 单文件 72 KB：一个 exe，靠 Windows 自带的 .NET Framework 4.x 运行，不用另装运行时。内嵌管理员清单，双击自动请求提权（UAC）。
+- 单文件 78 KB：一个 exe，靠 Windows 自带的 .NET Framework 4.x 运行，不用另装运行时。内嵌管理员清单，双击自动请求提权（UAC）。
 - 开源可审计：C# 源码全部在仓库里，`build.cmd` 用系统自带的 csc 就能编译。
 - 可选断网：`--block-network` 从三个方向掐断搜狗的下发与回潮通道——按程序下防火墙规则、按域名写 hosts、清理回潮暂存区；三类动作都写进处置清单，`restore` 可撤销。
+- 云功能与防偷跑可以兼得：云服务域名和下发域名是两套通道，工具按域名分层——云功能照常放行，下发通道照样封死（见[云输入 / 云词库 / 账号同步](#云输入--云词库--账号同步保住功能又不让搜狗偷跑)）。
 
 ## 下载与使用
 
@@ -76,8 +77,8 @@ sginput_purify.exe restore --yes
 
 加上 `--block-network` 后，`purify` 会同时做三件事：
 
-1. **按程序拦**：给下发/拉取进程下 Windows 防火墙出站阻断规则（规则名前缀 `sginput_purify_block_`）——`SogouCloud.exe`、`SGTool.exe`、`SGDownload.exe`、`SGBizLauncher.exe`、`userNetSchedule.exe`、`SogouToolkits.exe`、`sgfeedbackhelper.exe`，外加输入法核心 `SogouImeBroker.exe`（它 7×24 常驻，是回潮链上的关键一环）。
-2. **按域名拦**：往系统 hosts 写 `0.0.0.0 <域名>`（每行带 `# sginput_purify` 标记）——内置 `download.pinyin.sogou.com`、`dl.pinyin.sogou.com`、`ime.gtimg.com`，并在运行时从搜狗自己的下发配置库里自动发现更多域名。
+1. **按程序拦**：给下发/拉取进程下 Windows 防火墙出站阻断规则（规则名前缀 `sginput_purify_block_`）——`SGTool.exe`、`SGDownload.exe`、`SGBizLauncher.exe`、`userNetSchedule.exe`、`SogouToolkits.exe`、`sgfeedbackhelper.exe`，外加输入法核心 `SogouImeBroker.exe`（它 7×24 常驻，是回潮链上的关键一环）。`SogouCloud.exe`（云功能客户端）不在此列，除非你刻意不给它放行。
+2. **按域名拦**：往系统 hosts 写 `0.0.0.0 <域名>`（每行带 `# sginput_purify` 标记）——`download.pinyin.sogou.com`、`dl.pinyin.sogou.com`、`ime.gtimg.com`、`pro.cdn.ime.sogou.com`、`master-proxy.shouji.sogou.com`、`push-service-pc.sginput.qq.com`、`srv.android.shouji.sogou.com`，并在运行时从搜狗自己的下发配置库里自动发现更多域名（自动发现的域名会先过一遍云服务白名单，不会误伤云功能）。
 3. **清暂存区**：把 `%TEMP%\sgrepairbackup` 里已经下载好的组件副本移进隔离区 `Components.purified\staging\sgrepairbackup`，不给它装回原位的机会。
 
 ```
@@ -86,11 +87,48 @@ sginput_purify.exe purify --profile balanced --yes --block-network
 
 - 幂等：防火墙规则、hosts 行、暂存区清理重复运行都不会叠加。
 - 可撤销：三类动作都写进处置清单，`restore` 按清单删除防火墙规则、删掉 hosts 行、把暂存副本搬回原位。
-- `--keep-cloud` / `--keep-tool` 保留哪个组件，就不给它下规则，不会出现「说保留却又断网」。
-- `--keep-broker` 保留输入法核心 `SogouImeBroker.exe` 的联网（代价是云输入、云词库、账号同步失效；本地输入不受影响）。
+- `--keep-cloud` / `--keep-tool`：保留哪个组件，就是「这次不隔离它 + 把以前隔离走的放回原位 + 把它身上的防火墙阻断解掉」。v1.3.0 之前的 `--keep-*` 只做到第一件事，等于没真正恢复。
+- `--keep-broker` 保留输入法核心 `SogouImeBroker.exe` 的联网（代价是防回潮的那一环被削弱；本地输入不受影响）。
 - 边界：防火墙规则按程序绝对路径匹配，搜狗换到新版本号目录后旧规则不覆盖新路径，重跑一次即可。hosts 只覆盖已知域名，搜狗启用新域名下发时同样要重跑一次 `purify --block-network` 重新发现。本工具不改搜狗自己的下发开关（那要改它的数据库），所以这里是等效封堵，不是关开关。
 
 开发过程与真机取证记录见 `docs\handoff-20261202.md`。
+
+## 云输入 / 云词库 / 账号同步：保住功能，又不让搜狗偷跑
+
+搜狗的「云功能」和「偷偷下载组件」走的是**两套互不相干的通道**——这就是两者能同时保住的原因。工具按域名把两者分开处置：
+
+| 通道 | 对象 | 处置 |
+|---|---|---|
+| 云功能（要保住） | `SogouCloud.exe` 出站 + 11 个云服务域：`cloud.pinyin.sogou.com`、`config.pinyin.sogou.com`、`ping.pinyin.sogou.com`、`ime.sogou.com`、`account.sogou.com`、`get.sogou.com`、`longca.pinyin.sogou.com`、`qqcenter.pinyin.sogou.com`、`sugg.sogou.com`、`www.sogou.com`、`sec.sginput.qq.com` | 全部放行；`SogouCloud.exe` 放回原位、不拦出站 |
+| 下发 / 推广（要挡住） | 7 个下发域：`download.pinyin.sogou.com`、`dl.pinyin.sogou.com`、`ime.gtimg.com`、`pro.cdn.ime.sogou.com`、`master-proxy.shouji.sogou.com`、`push-service-pc.sginput.qq.com`、`srv.android.shouji.sogou.com` + 7 个下发/自愈程序（含 `SogouImeBroker.exe`） | hosts 屏蔽 + 防火墙出站阻断 + 文件隔离 |
+
+恢复云功能：
+
+```
+sginput_purify.exe purify --profile balanced --yes --block-network --keep-cloud
+```
+
+- 云链路已实测：`SogouCloud.exe` 起进程后与 `config.pinyin.sogou.com` / `ime.sogou.com` 的 TLS 连接已建立；7 个下发域的 DNS 全部解析为 `0.0.0.0`，11 个云服务域正常解析。
+- 候选栏里到底出不出现云候选、词库有没有同步、账号能不能登录，要你在输入法界面里实测——这一点工具自己证明不了。
+- 若某个云功能仍不通，先看 hosts 里是不是多屏蔽了它的域名；hosts 是**按行**屏蔽的，删掉那一行即可恢复该域名（例如用记事本打开 `C:\Windows\System32\drivers\etc\hosts`）。
+
+### 兜底：每 30 分钟自动巡检一次
+
+回潮是搜狗在半夜自愈窗口干的。工具能封死已知通道，但挡不住它换一个新域名下发。所以建议再挂一个系统级巡检计划任务（幂等，跑多少次都一样）：
+
+- 任务名：`sginput-purify-cloudguard`，身份 SYSTEM，每 30 分钟一次
+- 动作：`purify --profile balanced --yes --block-network --keep-cloud`
+- 日志：`C:\ProgramData\SogouInputPurify\reports\guard.log`
+
+它做的事：重申 hosts 与防火墙规则、把回潮下载回来的组件重新隔离、清掉 `%TEMP%\sgrepairbackup`。回潮窗口再长，暴露时间也被压到分钟级。
+
+不想要这个兜底就删掉它：
+
+```
+Unregister-ScheduledTask -TaskName 'sginput-purify-cloudguard' -Confirm:$false
+```
+
+（任务名里不要带 `sogou`——本工具会禁用搜狗自己的计划任务，名字撞上会让巡检把自己关掉。）
 
 ## 法律免责声明
 

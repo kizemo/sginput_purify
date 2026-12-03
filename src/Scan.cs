@@ -264,6 +264,9 @@ namespace SgPurify
                 string name = cells[0].Trim();
                 if (name.Length == 0) continue;
                 if (!SogouRx.IsMatch(name)) continue;
+                // 自己的巡检任务不能被自己禁用：任务名里也带 sogou 会被上面的正则捞进来，
+                // 结果就是巡检跑一次把自己禁掉一次（2026-12-03 实测巡检任务一直是 Disabled 的真凶）。
+                if (name.IndexOf("Purify", StringComparison.OrdinalIgnoreCase) >= 0) continue;
                 TaskInfo t = new TaskInfo();
                 t.Name = name;
                 t.State = cells.Length > 2 ? cells[2].Trim() : "";
@@ -409,6 +412,7 @@ namespace SgPurify
         public bool KeepHandInput = false;
         public bool BlockNetwork = false;
         public bool KeepBroker = false;
+        public string ManifestPath = "";
         public string RootOverride = "";
         public bool PurgeOptional = false;
         public string Only = "";      // 只执行这些编号（1 基，见 plan 输出序号）
@@ -469,6 +473,29 @@ namespace SgPurify
                     pa.Warning = (exes[i] == "SGTool.exe");
                     list.Add(pa);
                 }
+
+                // --- 2c. 放回已隔离的可执行文件（--keep-cloud / --keep-tool 的真实语义）---
+                // 「保留」不只是"这次别隔离"，而是"把以前隔离走的放回来、把它身上的阻断解掉"。
+                // 否则用户以为云输入恢复了，其实文件还在隔离区、出站还被防火墙挡着，功能根本没回来。
+                if (o.KeepCloud || o.KeepTool)
+                {
+                    string[] keepExes = new string[] { "SogouCloud.exe", "SGTool.exe" };
+                    for (int i = 0; i < keepExes.Length; i++)
+                    {
+                        if (keepExes[i] == "SogouCloud.exe" && !o.KeepCloud) continue;
+                        if (keepExes[i] == "SGTool.exe" && !o.KeepTool) continue;
+                        string p = Path.Combine(appDir, keepExes[i]);
+                        if (File.Exists(p)) continue;                      // 已在原位，无需放回
+                        string qdst = CloudPolicy.FindQuarantined(o.ManifestPath, s.QuarantineRoot, p);
+                        if (qdst == "") continue;                         // 没有隔离副本可放回
+                        PlannedAction pa = new PlannedAction();
+                        pa.Kind = "unquarantineFile";
+                        pa.Target = p;
+                        pa.Detail = "放回原位 " + keepExes[i] + "（隔离副本 " + qdst + "）";
+                        pa.Reason = "--keep-* 的真实语义：不只是这次别隔离，还要把以前隔离走的文件放回原位，让云输入/托盘这类保留的功能真正可用";
+                        list.Add(pa);
+                    }
+                }
             }
 
             // --- 2b. 扩展功能管理器（推广类扩展的总管，留在原地就还有机会拉起广告） ---
@@ -509,6 +536,9 @@ namespace SgPurify
                 ProcInfo p = s.Processes[i];
                 if (!p.Noise) continue;
                 if (p.Path != null && p.Path.StartsWith(s.QuarantineRoot, StringComparison.OrdinalIgnoreCase)) continue;
+                // 用户明确要保留的功能：云输入（SogouCloud）/ 托盘（SGTool）不终止
+                if (o.KeepCloud && string.Equals(p.Name, "SogouCloud", StringComparison.OrdinalIgnoreCase)) continue;
+                if (o.KeepTool && string.Equals(p.Name, "SGTool", StringComparison.OrdinalIgnoreCase)) continue;
                 if (seenProc.Contains(p.Name)) continue;
                 seenProc.Add(p.Name);
                 PlannedAction pa = new PlannedAction();
@@ -578,9 +608,10 @@ namespace SgPurify
                 };
                 for (int i = 0; i < blocked.Length; i++)
                 {
-                    // 「保留」就意味着不该再掐它的网：--keep-cloud / --keep-tool 时跳过对应规则。
-                    if (i == 0 && o.KeepCloud) continue;
-                    if (i == 1 && o.KeepTool) continue;
+                    // 「保留」意味着该进程要能正常联网：--keep-cloud / --keep-tool 时
+                    // 不只是"这次别加规则"，还要把以前加上的阻断规则解掉（fwUnblock）。
+                    if (i == 0 && o.KeepCloud) { CloudPolicy.AddFwUnblock(list, blocked[i], "解除 SogouCloud.exe 的出站阻断：放行云输入 / 云词库 / 账号同步的出站"); continue; }
+                    if (i == 1 && o.KeepTool) { CloudPolicy.AddFwUnblock(list, blocked[i], "解除 SGTool.exe 的出站阻断（--keep-tool）"); continue; }
                     // 目标此刻往往已被隔离（原位无文件）。规则是按程序路径匹配的，
                     // 文件不在位也要先把规则下下去：搜狗把组件下载回来那天，出站立刻被拦。
                     bool present = File.Exists(blocked[i]);
@@ -613,6 +644,10 @@ namespace SgPurify
                         string c = Path.Combine(win, Catalog.BrokerDirCandidates[i], Catalog.BrokerExeName);
                         if (File.Exists(c)) { brokerExe = c; break; }
                     }
+                }
+                if (brokerExe != "" && o.KeepBroker)
+                {
+                    CloudPolicy.AddFwUnblock(list, brokerExe, "解除输入法核心 SogouImeBroker 的出站阻断（--keep-broker）：保留它的联网能力");
                 }
                 if (brokerExe != "" && !o.KeepBroker)
                 {
@@ -665,6 +700,8 @@ namespace SgPurify
                             for (int k = 0; k < ms.Count; k++)
                             {
                                 string h = ms[k].Groups[1].Value.ToLowerInvariant();
+                                // 云服务域名放行：云输入/云词库/账号同步要用它们，绝不能进黑名单
+                                if (CloudPolicy.IsCloudDomain(h)) { Log.Info("跳过云服务域名（放行清单，不阻断）: " + h); continue; }
                                 if (!domains.Contains(h) && domains.Count < 12) domains.Add(h);
                             }
                         }

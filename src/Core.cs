@@ -312,11 +312,35 @@ namespace SgPurify
         // ---- 下发域名（hosts 阻断）：与「按程序阻断」互补，拦域名=不论谁去下载都下不到 ----
         // download./dl.pinyin.sogou.com 来自 SGDownload.exe / SGTool.exe 二进制字面量；
         // ime.gtimg.com 来自 C:\ProgramData\SogouInput\SGBizConfig\*.db（远程投递配置）。
+        // master-proxy.shouji.sogou.com / push-service-pc.sginput.qq.com 来自 SogouCloud.exe 二进制字面量（下发代理 / 推送）。
         public static string[] DeliveryDomains = new string[]
         {
             "download.pinyin.sogou.com",
             "dl.pinyin.sogou.com",
-            "ime.gtimg.com"
+            "ime.gtimg.com",
+            "master-proxy.shouji.sogou.com",
+            "push-service-pc.sginput.qq.com"
+        };
+
+        // ---- 云服务域名「放行清单」：云输入 / 云词库 / 账号同步真正要用的主机，绝不能进 hosts 黑名单 ----
+        // 证据（2026-12-03，SogouCloud.exe 二进制字面量 + SGBizConfig 远程投递配置）：
+        //   云功能走 *.pinyin.sogou.com / sugg.sogou.com / account.sogou.com 这一族；
+        //   组件下发走 download. / dl. / ime.gtimg.com / pro.cdn. / srv.android.shouji. 这一族。
+        // 两族天然分离 —— 放行云功能不等于放行偷跑，这就是「恢复云功能且不被偷跑」的基础。
+        // 自动发现下发域名时必须先过这道闸，否则哪天配置库里出现 config.pinyin.sogou.com 就把云功能封了。
+        public static string[] CloudDomains = new string[]
+        {
+            "cloud.pinyin.sogou.com",
+            "config.pinyin.sogou.com",
+            "ping.pinyin.sogou.com",
+            "longca.pinyin.sogou.com",
+            "sugg.sogou.com",
+            "ime.sogou.com",
+            "account.sogou.com",
+            "qqcenter.pinyin.sogou.com",
+            "get.sogou.com",
+            "www.sogou.com",
+            "sec.sginput.qq.com"
         };
 
         // ---- 输入法核心（常驻自愈调度者）：文件不能删（删了输入法就没了），只能断它的出站 ----
@@ -329,6 +353,89 @@ namespace SgPurify
 
         // ---- 回潮暂存区：搜狗把组件下载回来时先落到这里，再装回原位 ----
         public static string StagingDirName = "sgrepairbackup";
+    }
+
+    // ------------------------------------------------------------------
+    // 云功能放行策略：域名分流 + 找回隔离件的公共逻辑
+    // ------------------------------------------------------------------
+    public static class CloudPolicy
+    {
+        // 主机是否属于「云服务放行清单」（精确匹配）。
+        // 注意：子域不在清单内 —— pro.cdn.ime.sogou.com 是下发用的 url_mapping，仍要封；
+        // 而 ime.sogou.com 本体是云服务主机，放行。
+        public static bool IsCloudDomain(string host)
+        {
+            if (string.IsNullOrEmpty(host)) return false;
+            for (int i = 0; i < Catalog.CloudDomains.Length; i++)
+                if (string.Equals(Catalog.CloudDomains[i], host, StringComparison.OrdinalIgnoreCase)) return true;
+            return false;
+        }
+
+        // 生成一条「解除出站阻断」的计划项（--keep-cloud / --keep-broker 的语义：不是不加规则，而是把以前的规则解掉）
+        public static void AddFwUnblock(List<PlannedAction> list, string target, string reason)
+        {
+            PlannedAction pa = new PlannedAction();
+            pa.Kind = "fwUnblock";
+            pa.Target = target;
+            pa.Detail = "解除出站阻断 " + target + "（删除防火墙规则 sginput_purify_block_" + Path.GetFileNameWithoutExtension(target) + "）";
+            pa.Reason = reason;
+            list.Add(pa);
+        }
+
+        // 在隔离区里找回某个原位文件对应的隔离副本。
+        // 优先用清单（权威映射 src=原位 -> dst=隔离区）；清单里没有再按文件名在隔离区里找 .bakN 副本。
+        public static string FindQuarantined(string manifestPath, string quarantineRoot, string originalPath)
+        {
+            Manifest mf = null;
+            try
+            {
+                if (!string.IsNullOrEmpty(manifestPath) && File.Exists(manifestPath)) mf = ManifestStore.Load(manifestPath);
+            }
+            catch { }
+            return FindQuarantined(mf, quarantineRoot, originalPath);
+        }
+
+        // 同上，但直接用内存里的清单（执行阶段用：避免「计划阶段读盘上清单、执行阶段换另一份」两边口径不一致）。
+        // 台账里三种记录都算映射：quarantineFile / quarantineDirContent（隔离记录）与 unquarantineFile
+        // （放回记录：src=原位、dst=隔离副本）——文件放回原位后，原来的 quarantineFile 记录会被作废，
+        // 只认前两种就再也找不到副本了（实测 SogouCloud.exe 就是这样没放回来的）。
+        public static string FindQuarantined(Manifest mf, string quarantineRoot, string originalPath)
+        {
+            try
+            {
+                if (mf != null)
+                {
+                    for (int i = mf.actions.Count - 1; i >= 0; i--)
+                    {
+                        ActionRecord ar = mf.actions[i];
+                        if (ar.src == null) continue;
+                        if (!string.Equals(ar.src, originalPath, StringComparison.OrdinalIgnoreCase)) continue;
+                        if (ar.type != "quarantineFile" && ar.type != "quarantineDirContent" && ar.type != "unquarantineFile") continue;
+                        if (string.IsNullOrEmpty(ar.dst)) continue;
+                        if (File.Exists(ar.dst)) return ar.dst;
+                    }
+                }
+            }
+            catch { }
+            try
+            {
+                if (string.IsNullOrEmpty(quarantineRoot) || !Directory.Exists(quarantineRoot)) return "";
+                string baseName = Path.GetFileNameWithoutExtension(originalPath);
+                string ext = Path.GetExtension(originalPath);
+                string[] cands = Directory.GetFiles(quarantineRoot, baseName + "*" + ext, SearchOption.AllDirectories);
+                for (int i = 0; i < cands.Length; i++)
+                {
+                    // 跳过暂存区里的副本：那是「回潮弹药库」的证据，不该被当成隔离件放回原位
+                    if (cands[i].IndexOf("staging", StringComparison.OrdinalIgnoreCase) >= 0) continue;
+                    string fn = Path.GetFileName(cands[i]);
+                    if (fn.Equals(baseName + ext, StringComparison.OrdinalIgnoreCase)
+                        || fn.StartsWith(baseName + ".bak", StringComparison.OrdinalIgnoreCase))
+                        return cands[i];
+                }
+            }
+            catch { }
+            return "";
+        }
     }
 
     // ------------------------------------------------------------------
