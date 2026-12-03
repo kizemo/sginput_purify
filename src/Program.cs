@@ -13,6 +13,7 @@ namespace SgPurify
         static string _reportDir = "";
         static bool _assumeYes = false;
 
+        [STAThread]
         public static int Main(string[] args)
         {
             Util.InitConsole();
@@ -59,8 +60,9 @@ namespace SgPurify
             try { if (!Directory.Exists(_reportDir)) Directory.CreateDirectory(_reportDir); } catch { }
             Log.Init(Path.Combine(_reportDir, "sginput_purify.log"));
 
-            if (mode == "") mode = "menu";
-            if (mode != "menu" && mode != "scan" && mode != "plan" && mode != "purify" && mode != "restore" && mode != "verify" && mode != "selftest" && mode != "watch")
+            // 无命令 = 双击启动 = 打开图形界面；控制台菜单改为显式 menu 子命令（菜单行为本身不变）
+            if (mode == "") mode = "gui";
+            if (mode != "gui" && mode != "guitest" && mode != "menu" && mode != "scan" && mode != "plan" && mode != "purify" && mode != "restore" && mode != "verify" && mode != "selftest" && mode != "watch")
             {
                 Console.WriteLine("未知命令: " + mode);
                 PrintHelp();
@@ -85,6 +87,8 @@ namespace SgPurify
             {
                 switch (mode)
                 {
+                    case "gui": return Gui.Run(o, _manifestPath, _reportDir);
+                    case "guitest": return Gui.SelfTest(o, _manifestPath, _reportDir);
                     case "menu": return Menu(o);
                     case "scan": return DoScan(o, false);
                     case "plan": return DoPlan(o);
@@ -215,6 +219,9 @@ namespace SgPurify
             Console.WriteLine("  sginput_purify.exe [命令] [选项]");
             Console.WriteLine();
             Console.WriteLine("命令:");
+            Console.WriteLine("  gui       打开图形界面（双击 exe 即走这条）");
+            Console.WriteLine("  guitest   图形界面无头自检（自动化验收用）");
+            Console.WriteLine("  menu      控制台交互菜单");
             Console.WriteLine("  scan      只读体检，输出组件/进程/服务/自启清单");
             Console.WriteLine("  plan      生成净化计划但不执行");
             Console.WriteLine("  purify    执行净化（需要管理员）");
@@ -222,7 +229,7 @@ namespace SgPurify
             Console.WriteLine("  verify    自检：检查净化是否被搜狗更新推翻");
             Console.WriteLine("  selftest  勾选逻辑自测（不碰系统）");
             Console.WriteLine("  watch     常驻哨兵：文件事件即时净化 + 每 120 分钟兜底（需要管理员）");
-            Console.WriteLine("  (无命令)  交互菜单");
+            Console.WriteLine("  (无命令)  打开图形界面");
             Console.WriteLine();
             Console.WriteLine("选项:");
             Console.WriteLine("  --profile <light|balanced|aggressive>  净化档位，默认 balanced");
@@ -515,7 +522,7 @@ namespace SgPurify
         }
 
         // ---------------- 自检 ----------------
-        static int DoVerify(Options o)
+        public static int DoVerify(Options o)
         {
             ScanResult s = Scanner.Scan(o.RootOverride);
             if (!s.SogouInstalled) { Log.Warn("未检测到搜狗输入法安装。"); return 0; }

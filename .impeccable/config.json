@@ -1,0 +1,8 @@
+{
+  "buildPath": "comp",
+  "mode": "operate",
+  "degraded": true,
+  "degradedReason": "impeccable engine 0.1.11 cannot be downloaded (network restricted); concept-seed / serve-question / detect unavailable. Comps authored directly per reference/mode-operate.md + craft-floor.md; user picks direction from delivered comp images.",
+  "compMethod": "HTML -> headless Edge screenshot (dense Chinese UI text fidelity; AI image generation not used)",
+  "userChoice": "做出设计图，根据设计图来进行ui设计。不要使用顶部的蓝条栏"
+}

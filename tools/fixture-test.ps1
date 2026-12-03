@@ -1,4 +1,4 @@
-$ErrorActionPreference = 'Stop'
+﻿$ErrorActionPreference = 'Stop'
 # 原生命令返回非 0 时只记录 $LASTEXITCODE，不要让 $ErrorActionPreference='Stop' 直接终止整份脚本，
 # 否则 exe 启动失败或返回非 0 会让验收静默中断，屏幕上什么都看不到。
 if (Get-Variable PSNativeCommandUseErrorActionPreference -ErrorAction SilentlyContinue) { $PSNativeCommandUseErrorActionPreference = $false }

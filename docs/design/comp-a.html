@@ -1,0 +1,145 @@
+<!DOCTYPE html>
+<html lang="zh-CN"><head><meta charset="utf-8"><title>方向A 暖纸工作台</title>
+<style>
+:root{
+  --canvas:#FAF6F0; --surface:#FFFFFF; --alt:#F3EDE3; --zebra:#FBF8F2;
+  --ink:#292524; --strong:#1C1917; --muted:#78716C;
+  --line:#E7E0D5; --lineSoft:#EFE9DF; --lineStrong:#D6CDBF;
+  --accent:#C2410C; --accentSoft:#FDEAD7; --accentBorder:#FDBA74;
+  --success:#15803D; --successSoft:#E7F6EC; --successBorder:#BBE5C8;
+  --warn:#B45309; --rowH:28px; --headH:64px;
+}
+*{box-sizing:border-box;margin:0;padding:0}
+body{width:1080px;height:792px;overflow:hidden;font-family:"Microsoft YaHei UI","Segoe UI",sans-serif;font-size:12px;color:var(--ink);background:var(--canvas)}
+.titlebar{height:32px;display:flex;align-items:center;background:#f3f3f3;border-bottom:1px solid #e5e5e5;padding:0 4px 0 12px;font-size:12px;color:#1a1a1a}
+.titlebar .cap{margin-left:auto;display:flex}
+.titlebar .cap div{width:46px;height:31px;display:flex;align-items:center;justify-content:center}
+.appbar{height:var(--headH);background:var(--canvas);border-bottom:1px solid var(--line);padding:0 20px;display:flex;flex-direction:column;justify-content:center;gap:7px;position:relative}
+.appbar h1{font-size:19px;font-weight:700;color:var(--strong);line-height:1}
+.appbar .sub{font-size:11px;color:var(--muted);line-height:1}
+.badge{position:absolute;right:20px;top:50%;transform:translateY(-50%);font-size:11px;padding:3px 10px;border-radius:999px;background:var(--successSoft);border:1px solid var(--successBorder);color:var(--success)}
+.tabstrip{height:40px;background:var(--surface);border-bottom:1px solid var(--line);display:flex;align-items:flex-end;padding:0 16px}
+.tab{width:104px;height:34px;display:flex;align-items:center;justify-content:center;font-size:12px;color:var(--muted);position:relative}
+.tab.sel{background:var(--accentSoft);color:var(--accent);font-weight:600;font-size:13px;border-radius:8px 8px 0 0}
+.tab.sel::after{content:"";position:absolute;left:14px;right:14px;bottom:0;height:2px;background:var(--accent)}
+.workspace{height:410px;padding:12px 16px;display:flex;flex-direction:column;background:var(--canvas)}
+.card{background:var(--surface);border:1px solid var(--line);border-radius:8px;overflow:hidden}
+.optcard{height:156px;display:flex;flex-direction:column;flex:none}
+.profrow{height:40px;flex:none;display:flex;align-items:center;padding:0 12px;gap:8px}
+.profrow .lp{color:var(--strong)}
+.select{width:128px;height:24px;border:1px solid var(--lineStrong);border-radius:4px;background:var(--surface);display:flex;align-items:center;justify-content:space-between;padding:0 8px;font-size:12px;color:var(--strong)}
+.caret{width:0;height:0;border-left:4px solid transparent;border-right:4px solid transparent;border-top:5px solid var(--muted)}
+.checks{flex:1;display:flex;flex-wrap:wrap;align-content:center;padding:2px 12px;gap:2px 12px}
+.chk{display:flex;align-items:center;gap:6px;height:24px;font-size:12px}
+.cb{width:15px;height:15px;border-radius:3px;border:1px solid var(--lineStrong);background:var(--surface);flex:none;position:relative}
+.cb.on{background:var(--accent);border-color:var(--accent)}
+.cb.on::after{content:"";position:absolute;left:4px;top:1px;width:4px;height:8px;border-right:2px solid #fff;border-bottom:2px solid #fff;transform:rotate(45deg)}
+.hint{height:52px;flex:none;display:flex;align-items:center;padding:0 12px;font-size:11px;color:var(--muted)}
+.toolsrow{height:48px;flex:none;display:flex;align-items:center;justify-content:space-between}
+.btns{display:flex;gap:8px;align-items:center}
+.btn{height:30px;border-radius:6px;font-size:12px;display:flex;align-items:center;justify-content:center;font-family:inherit}
+.btn.sec{background:var(--surface);border:1px solid var(--lineStrong);color:var(--ink)}
+.btn.ghost{background:transparent;border:1px solid transparent;color:var(--muted)}
+.btn.pri{background:var(--accent);border:none;color:#fff;font-weight:600}
+.stepper{width:440px;height:48px;display:flex;align-items:center}
+.step{display:flex;align-items:center;gap:8px;flex:1;min-width:0}
+.dot{width:18px;height:18px;border-radius:9px;flex:none;display:flex;align-items:center;justify-content:center;font-size:11px;position:relative}
+.dot.done{background:var(--accent)}
+.dot.done::after{content:"";width:4px;height:8px;border-right:2px solid #fff;border-bottom:2px solid #fff;transform:rotate(45deg);margin-top:-2px}
+.dot.cur{background:var(--surface);border:2px solid var(--accent);color:var(--accent);font-weight:600}
+.dot.todo{background:var(--alt);border:1px solid var(--lineStrong);color:var(--muted)}
+.step .lb{font-size:12px;color:var(--muted);white-space:nowrap}
+.step.done .lb{color:var(--strong)}
+.step.cur .lb{font-size:13px;font-weight:600;color:var(--strong)}
+.conn{width:20px;height:1px;background:var(--line);flex:none;margin:0 2px}
+.conn.done{background:var(--accentBorder)}
+.plancard{flex:1;display:flex;flex-direction:column;min-height:0}
+.sectionbar{height:32px;flex:none;display:flex;align-items:center;justify-content:space-between;padding:0 12px;border-bottom:1px solid var(--line)}
+.sectionbar .t{font-size:13px;font-weight:600;color:var(--strong)}
+.stat{font-size:11px;padding:3px 10px;border-radius:999px;background:var(--accentSoft);border:1px solid var(--accentBorder);color:var(--accent)}
+.planlist{flex:1;position:relative;overflow:hidden;background:var(--surface)}
+.row{height:var(--rowH);display:flex;align-items:center;padding:0 10px;gap:10px;font-size:12px}
+.row:nth-child(even){background:var(--zebra)}
+.row.hd{background:var(--alt);font-size:13px;font-weight:600;color:var(--strong);border-bottom:1px solid var(--lineSoft)}
+.row .txt{flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--strong)}
+.row .tag{font-size:11px;color:var(--warn);white-space:nowrap;flex:none}
+.sb{position:absolute;right:0;top:0;bottom:0;width:12px;background:var(--zebra)}
+.sb .th{position:absolute;left:2px;right:2px;top:46%;height:28%;border-radius:6px;background:var(--lineStrong)}
+.logarea{height:216px;padding:0 16px 10px;background:var(--canvas)}
+.logcard{height:100%;display:flex;flex-direction:column}
+.logbtns{display:flex;gap:8px}
+.logbtn{height:26px;border-radius:6px;font-size:12px;display:flex;align-items:center;justify-content:center;background:transparent;border:1px solid transparent;color:var(--muted)}
+.logbody{flex:1;padding:8px 12px;font-family:Consolas,monospace;font-size:12px;line-height:1.55;color:var(--strong);white-space:pre;overflow:hidden}
+.statusbar{height:30px;background:var(--surface);border-top:1px solid var(--line);display:flex;align-items:center;justify-content:space-between;padding:0 16px;font-size:12px;color:var(--muted)}
+.busy{width:140px;height:4px;border-radius:2px;background:var(--alt)}
+</style></head><body>
+<div class="titlebar">搜狗输入法净化工具&nbsp;&nbsp;sginput_purify
+  <div class="cap">
+    <div><svg width="10" height="10"><line x1="0" y1="5" x2="10" y2="5" stroke="#444" stroke-width="1"/></svg></div>
+    <div><svg width="10" height="10"><rect x="0.5" y="0.5" width="9" height="9" fill="none" stroke="#444" stroke-width="1"/></svg></div>
+    <div><svg width="10" height="10"><line x1="0" y1="0" x2="10" y2="10" stroke="#444" stroke-width="1"/><line x1="10" y1="0" x2="0" y2="10" stroke="#444" stroke-width="1"/></svg></div>
+  </div>
+</div>
+<div class="appbar">
+  <h1>搜狗输入法净化工具</h1>
+  <div class="sub">把搜狗捆绑的广告与推广组件移进隔离区 —— 只隔离不删除，随时可原样还原</div>
+  <div class="badge">管理员模式</div>
+</div>
+<div class="tabstrip">
+  <div class="tab">体检</div><div class="tab sel">净化</div><div class="tab">自检</div><div class="tab">恢复</div>
+</div>
+<div class="workspace">
+  <div class="card optcard">
+    <div class="profrow"><span class="lp">力度</span><div class="select">balanced<span class="caret"></span></div></div>
+    <div class="checks">
+      <div class="chk"><span class="cb on"></span>保留云输入（云词库 / 账号同步）</div>
+      <div class="chk"><span class="cb"></span>保留 SGTool（属性面板 / 托盘）</div>
+      <div class="chk"><span class="cb on"></span>断网（封下发 / 回潮通道）</div>
+      <div class="chk"><span class="cb"></span>保留渲染器 SGRender</div>
+      <div class="chk"><span class="cb"></span>保留手写输入</div>
+      <div class="chk"><span class="cb"></span>彻底档（额外清理可选组件）</div>
+    </div>
+    <div class="hint">「断网」勾上后，计划里会新增防火墙 / hosts 两组；这两组默认仍不勾，需要你手动勾上才生效。</div>
+  </div>
+  <div class="toolsrow">
+    <div class="btns">
+      <div class="btn sec" style="width:100px">生成计划</div>
+      <div class="btn ghost" style="width:60px">全选</div>
+      <div class="btn ghost" style="width:72px">全不选</div>
+      <div class="btn ghost" style="width:60px">反选</div>
+      <div class="btn pri" style="width:108px">执行净化</div>
+    </div>
+    <div class="stepper">
+      <div class="step done"><span class="dot done"></span><span class="lb">体检</span></div><div class="conn done"></div>
+      <div class="step done"><span class="dot done"></span><span class="lb">生成计划</span></div><div class="conn done"></div>
+      <div class="step done"><span class="dot done"></span><span class="lb">勾选项目</span></div><div class="conn done"></div>
+      <div class="step cur"><span class="dot cur">4</span><span class="lb">执行净化</span></div>
+    </div>
+  </div>
+  <div class="card plancard">
+    <div class="sectionbar"><span class="t">净化计划</span><span class="stat">已选 18 / 22 项 · 预计释放 36.4 MB</span></div>
+    <div class="planlist">
+      <div class="row hd">禁用服务（自更新 / 自修复通道）</div>
+      <div class="row"><span class="cb on"></span><span class="txt">11. 禁用服务 SogouSvc（自更新 / 自修复通道）</span><span class="tag">有代价</span></div>
+      <div class="row hd">关闭注册表开关（统计 / 自动更新 / 右键菜单 / 搜索劫持）</div>
+      <div class="row"><span class="cb on"></span><span class="txt">12. 关闭自动更新 HKCU\Software\SogouInput\Update\AutoUpdate</span></div>
+      <div class="row"><span class="cb on"></span><span class="txt">13. 关闭统计上报 HKCU\Software\SogouInput\SGBizProm\yyb_common_statistic_sc</span></div>
+      <div class="row"><span class="cb on"></span><span class="txt">14. 关闭右键菜单 HKCU\Software\SogouInput\General\EnableRightClickMenu</span><span class="tag">有代价</span></div>
+      <div class="sb"><div class="th"></div></div>
+    </div>
+  </div>
+</div>
+<div class="logarea">
+  <div class="card logcard">
+    <div class="sectionbar"><span class="t">运行日志</span>
+      <div class="logbtns"><div class="logbtn" style="width:56px">清空</div><div class="logbtn" style="width:108px">打开报告目录</div></div>
+    </div>
+    <div class="logbody">图形界面已启动。
+原则：只隔离不删除，全部动作可回滚。
+扫描并生成净化计划（档位: balanced）…
+计划共 22 项，全部执行可释放 36.4 MB
+体检报告已生成: reports\scan-20261203-223107.txt</div>
+  </div>
+</div>
+<div class="statusbar"><span>计划已生成，已勾选 18 项。</span><div class="busy"></div></div>
+</body></html>

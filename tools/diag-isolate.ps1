@@ -1,4 +1,4 @@
-$ErrorActionPreference = 'Continue'
+﻿$ErrorActionPreference = 'Continue'
 $root = 'D:\Program Files (x86)\SogouInput\Components'
 $rep  = 'F:\soft\00selfmade\sginput_purify\reports'
 $lines = @()
