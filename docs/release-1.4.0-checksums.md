@@ -34,3 +34,19 @@ csc 是非确定性构建：用 `-Rebuild` 重编译出来的字节不会与发�
 - 本工具**不改**搜狗自己的远程投递开关（那需要改它的 SQLite 数据库），hosts + 防火墙是等效封堵，不等于关掉开关。
 - 防火墙规则按程序绝对路径匹配，搜狗换版本号目录后需重跑一次（哨兵的周期兜底会做这件事）。
 
+## 发布回执（2026-12-03 12:34，远端当场回读）
+
+| 项 | 值 |
+|---|---|
+| 提交（main） | `ea67f42f8da42d0bd23144cf1252af47d09ee500`（经 `work\git-publish.ps1` 推送，非 force-push；脚本自带 blob 逐位比对） |
+| tag | `v1.4.0` → `ea67f42f8da42d0bd23144cf1252af47d09ee500`（轻量 tag，与 v1.2.0 / v1.3.0 / v1.3.1 同形态） |
+| Release | id `467258801`，`draft=false`，`prerelease=false`，published_at 2026-12-03T04:34:20Z |
+| Release 链接 | https://github.com/kizemo/sginput_purify/releases/tag/v1.4.0 |
+| `/releases/latest` | `v1.4.0`（无版本歧义；v1.3.1 / v1.3.0 / v1.2.0 保留未删） |
+| 资产 1 | `sginput_purify.exe` 86,528 B；远端 digest `sha256:c69859ca7ff22ea04398631a0edf726866ee2764d74df836d002d381d6e47c80` = 盘上 `dist\sginput_purify.exe` **逐位相同** |
+| 资产 2 | `sginput_purify-1.4.0.zip` 815,573 B；远端 digest `sha256:ecfb6442f3278845bdd3845f61969f5a59fa5eb1fdeebf7a6173a129d76ce9ea` = 盘上 `release\sginput_purify-1.4.0.zip` **逐位相同** |
+
+远端 `digest` 取自 `gh api repos/kizemo/sginput_purify/releases/467258801` 的 `assets[].digest` 字段；盘上指纹取自 `Get-FileHash -Algorithm SHA256`，字节数与 `Get-Item` 一致（sha_match=True / size_match=True）。
+
+> 本节是**发布后人工追加**的远端回执；重跑 `work\make-release-140.ps1` 会重新生成上方指纹表，但**不会**回填本节，并且会重建归档包（哈希随之变化）——已发布资产以本节为准。
+
