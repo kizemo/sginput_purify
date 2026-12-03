@@ -7,7 +7,7 @@ csc 是非确定性构建：用 `-Rebuild` 重编译出来的字节不会与发�
 | 产物 | 字节数 | SHA256 | mtime |
 |---|---|---|---|
 | dist\sginput_purify.exe | 79872 | 45c78c4545663691b740f820d07479ed5422e3463156dd7ddd4a6368fd51fab4 | 2026-12-03 11:15:14 |
-| release\sginput_purify-1.3.1.zip | 786717 | 81b7011fff41e5f79219bbbf2353f259e8e40dde7ae0c564bd69f9f2097ec9a8 | 2026-12-03 11:33:50 |
+| release\sginput_purify-1.3.1.zip | 802630 | bf4dbdc879f125cd660284501374dea87ee8b4e107f04c9c8cdb123e399ab5b0 | 2026-12-03 11:40:26 |
 | release\pkg\sginput_purify.exe | 79872 | 45c78c4545663691b740f820d07479ed5422e3463156dd7ddd4a6368fd51fab4 | 2026-12-03 11:15:14 |
 | README.md | 11145 | aad3e10cea28b9d3879546ead0f4debc3582a0af26b8bfca630d51d1c4beb4c4 | 2026-12-03 11:25:32 |
 | app.manifest | 801 | fe238bc27987afb52f9f6357f22bb649ee9f37b0c898dcf20c01ba8c376372e7 | 2026-12-03 10:52:39 |
