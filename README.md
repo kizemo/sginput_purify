@@ -1,6 +1,9 @@
 # 搜狗输入法净化工具（sginput_purify）
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+**最新版本 v1.5.0（2026-12-03）** — 交互勾选界面里「禁止网络连接」默认不勾选（防火墙出站阻断、hosts 屏蔽两组），并修复 `--keep-cloud` / `--keep-tool` 进程豁免永不命中的 bug（此前会导致 verify 误报回潮、净化时误杀云输入组件）。
+
+下载：[Releases 页面](https://github.com/kizemo/sginput_purify/releases/tag/v1.5.0) → `sginput_purify.exe`（88,576 B，SHA256 `D4E2E06877C7C36DFF709C84806D76E2E69236DE9B9F31C1F434A077FA77A0D8`）；需要源码与文档取同页 `sginput_purify-1.5.0.zip`（823,436 B，SHA256 `39b28f6bce34becb8653afda5f688cab583dca6889fd087fce739a5562ab359d`）。
 
 把搜狗输入法带进来的广告和推广组件移进隔离区，留下输入法本身。Windows 单文件控制台工具，86 KB，无需安装，不修改搜狗程序文件的内容。
 
@@ -28,7 +31,7 @@
 
 ## 下载与使用
 
-从 [Releases](https://github.com/kizemo/sginput_purify/releases) 下载 `sginput_purify.exe`。
+从 [Releases](https://github.com/kizemo/sginput_purify/releases) 下载 `sginput_purify.exe`（最新为 [v1.5.0](https://github.com/kizemo/sginput_purify/releases/tag/v1.5.0)；同页另有含源码与文档的 `sginput_purify-1.5.0.zip`）。
 
 1. 双击运行，确认 UAC 提权。（如果你的系统把 UAC 整个关了——即 `HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System` 里的 `EnableLUA=0`——就不会弹窗，但此时进程本来就持有完整管理员权限，净化照常完成。）
 2. 进入交互菜单：先扫描（scan）查看可清理项，再净化（purify）逐项勾选执行。默认勾选 balanced 档。
