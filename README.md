@@ -91,6 +91,10 @@ sginput_purify.exe --version           # 打印版本号（当前 1.6.0）
 
 ![图形界面：恢复页与回滚按钮](docs/images/gui-restore.png)
 
+图形界面「净化」页：生成处置计划、逐项勾选、执行净化，底部是实时日志。
+
+![图形界面：净化页处置清单与执行日志](docs/images/gui-purify.jpg)
+
 ## balanced 档默认处置什么
 
 | 组件 | 说明 |
